@@ -1,0 +1,26 @@
+{
+  "identity": {
+    "personal": "Erick David Mejía Pérez",
+    "technology": "NightRaven",
+    "existingWordmark": "NIGHTRAVEN77"
+  },
+  "color": {
+    "obsidian": "#111827",
+    "azure": "#2563EB",
+    "crimson": "#B91C1C",
+    "paper": "#FFFFFF",
+    "onDark": "#F8FAFC"
+  },
+  "font": {
+    "sans": "Inter, Arial, sans-serif",
+    "mono": "\"JetBrains Mono\", Consolas, monospace"
+  },
+  "logo": {
+    "originals": "originals/",
+    "derived": "variants/",
+    "defaultWordmarkBackground": "#111827",
+    "preserveAspectRatio": true
+  },
+  "version": "1.0",
+  "date": "2026-10-20"
+}

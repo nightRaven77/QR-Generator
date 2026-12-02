@@ -1,14 +1,15 @@
-import subprocess
+"""Script de empaquetado y firma de NightRaven · QR Studio con PyInstaller."""
+
 import os
+import subprocess
 import sys
-import codecs
 from datetime import date
 
 # Configurar encoding de stdout/stderr para Windows
-if hasattr(sys.stdout, 'reconfigure'):
-    sys.stdout.reconfigure(encoding='utf-8', errors='replace')
-if hasattr(sys.stderr, 'reconfigure'):
-    sys.stderr.reconfigure(encoding='utf-8', errors='replace')
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 # Intentar importar tomllib (py 3.11+) o tomli (anterior)
 try:
@@ -45,7 +46,7 @@ def get_author(proj_data):
     authors = proj_data.get("authors", [])
     if authors and isinstance(authors, list) and "name" in authors[0]:
         return authors[0]["name"]
-    return "Erick Mejía"
+    return "Erick David Mejía Pérez"
 
 
 def create_raw_version_file(proj_data):
@@ -54,12 +55,13 @@ def create_raw_version_file(proj_data):
     PyInstaller decodifica los archivos de versión en UTF-8.
     """
     version_str = proj_data.get("version", "0.0.0.0")
-    description = proj_data.get("description", "Generador de códigos QR")
+    description = proj_data.get("description", "NightRaven · QR Studio")
     author = get_author(proj_data)
+    signature = f"{author} · NightRaven"
 
-    ver_parts = version_str.split('.')
+    ver_parts = version_str.split(".")
     while len(ver_parts) < 4:
-        ver_parts.append('0')
+        ver_parts.append("0")
 
     try:
         v1, v2, v3, v4 = map(int, ver_parts[:4])
@@ -85,11 +87,11 @@ def create_raw_version_file(proj_data):
       StringTable(
         u'040904B0',
         [
-        StringStruct(u'CompanyName', u'{author}'),
+        StringStruct(u'CompanyName', u'{signature}'),
         StringStruct(u'FileDescription', u'{description}'),
         StringStruct(u'FileVersion', u'{version_str}'),
         StringStruct(u'InternalName', u'{APP_NAME}'),
-        StringStruct(u'LegalCopyright', u'© {year} {author}'),
+        StringStruct(u'LegalCopyright', u'© {year} {signature}'),
         StringStruct(u'OriginalFilename', u'{APP_NAME}.exe'),
         StringStruct(u'ProductName', u'{APP_NAME}'),
         StringStruct(u'ProductVersion', u'{version_str}')
@@ -101,9 +103,15 @@ def create_raw_version_file(proj_data):
 )
 """
     file_content = raw_template.format(
-        v1=v1, v2=v2, v3=v3, v4=v4,
-        author=author, description=description,
-        version_str=version_str, APP_NAME=APP_NAME, year=year
+        v1=v1,
+        v2=v2,
+        v3=v3,
+        v4=v4,
+        signature=signature,
+        description=description,
+        version_str=version_str,
+        APP_NAME=APP_NAME,
+        year=year,
     )
 
     try:
@@ -121,14 +129,14 @@ def run_pyinstaller():
 
     icon_arg = []
     if os.path.exists(ICON_FILE):
-        clean_icon_path = ICON_FILE.replace('\\', '/')
-        icon_arg = [f'--icon={clean_icon_path}']
+        clean_icon_path = ICON_FILE.replace("\\", "/")
+        icon_arg = [f"--icon={clean_icon_path}"]
     else:
         print("[WARNING] Advertencia: Icono no encontrado. Se usará el predeterminado.")
 
     add_data_arg = []
     if os.path.exists("media"):
-        add_data_arg = [f'--add-data=media{os.pathsep}media']
+        add_data_arg = [f"--add-data=media{os.pathsep}media"]
 
     # Base de argumentos: --noupx y --clean evitan falsos positivos de antivirus
     command = [
@@ -273,4 +281,4 @@ if __name__ == "__main__":
     if os.path.exists(VERSION_TXT):
         os.remove(VERSION_TXT)
         print("[CLEAN] Archivo temporal eliminado.")
-    print("--- Finalizado ---")
+    print("--- Finalizado ---")

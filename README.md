@@ -1,106 +1,91 @@
-# 🌀 QR Studio Pro - Generador de Códigos QR Avanzado
+# NightRaven · QR Studio
 
-Un generador de códigos QR moderno, profesional y altamente personalizable con interfaz gráfica de usuario (GUI) construido en Python con `CustomTkinter`, `Pillow` y `qrcode`. 
+Generador avanzado de códigos QR con interfaz gráfica de escritorio en Python (`CustomTkinter`, `Pillow` y `qrcode`), diseñado bajo el sistema visual normativo **NightRaven v1.0** con soporte para **tema Oscuro (Obsidian)** y **tema Claro (Off-White)**.
 
-Permite crear códigos QR con múltiples tipos de contenido (URL, WhatsApp, Wi-Fi, vCard, Email, SMS, Geo, Calendario, Bitcoin, Masivo), estilos de módulos avanzados, patrones de búsqueda de esquinas (Finder Eyes) independientes, colores personalizados, análisis de contraste en tiempo real, logotipos de marcas e incrustación de imágenes.
-
----
-
-## ✨ Características Principales
-
-- 📝 **12 Tipos de Contenido (Payloads):**
-  - 🔗 **URL**: Sitios web con protocolo http/https asegurado.
-  - 💬 **WhatsApp**: Enlace directo `wa.me/<número>?text=<mensaje>` para iniciar chats con mensajes predeterminados.
-  - 📶 **Wi-Fi**: Conexión rápida escaneable (SSID, contraseña, tipo de seguridad WPA/WEP y red oculta).
-  - 🎴 **vCard 3.0**: Ficha de contacto digital (Nombre, Apellido, Empresa, Teléfono, Email).
-  - ✉️ **Email**: `mailto:` con destinatario, asunto y cuerpo del mensaje.
-  - 📱 **SMS**: `smsto:` para envío rápido de mensajes de texto.
-  - 📞 **Teléfono**: Marcado directo `tel:`.
-  - 📍 **Geo**: Coordenadas geográficas `geo:lat,lng`.
-  - 📝 **Texto Libre**: Texto plano o notas.
-  - 📅 **Evento de Calendario**: `vCalendar` con resumen, ubicación y fechas.
-  - ₿ **Bitcoin**: Transacciones con dirección wallet y monto en BTC.
-  - 📦 **Generador Masivo (Bulk)**: Exportación por lotes desde texto multi-línea o CSV.
-
-- 🎨 **Design Studio & Estilos Visuales:**
-  - **Presets Rápidos (Remix)**: *Classic, Rounded, Dot Matrix, Neon, Midnight, Forest, Sunset*.
-  - **Formas de Módulos**: *Square, Soft Rounded, Dots, Diamond, Organic*.
-  - **Patrones de Búsqueda (Finder Eyes)**: Control independiente para el Marco Exterior (Cuadrado, Círculo, Redondeado) y el Centro Interior.
-  - **Selectores de Colores**: Módulos, Fondo, Marco de Ojos y Centro de Ojos.
-  - **Logotipos e Iconos de Marcas**: Subida de imágenes personalizadas + librería integrada (*WhatsApp, Instagram, Facebook, Wi-Fi, Mail, Phone, Link*).
-  - **Slider de Proporción de Logo**: Ajuste dinámico del tamaño del logo central.
-  - **Nivel de Corrección de Errores Configurable**: Selección entre `L (7%)`, `M (15%)`, `Q (25%)` y `H (30%)`.
-
-- ⚡ **Productividad y Exportación Avanzada:**
-  - 🟢 **Indicador de Escanabilidad y Contraste WCAG**: Alerta visual en tiempo real si el contraste de color es bajo para la lectura por cámaras.
-  - 📋 **Copiar al Portapapeles**: Copia el código QR generado directamente en memoria para pegarlo en cualquier aplicación (Word, Slack, WhatsApp, Photoshop).
-  - 💾 **Exportación Multiformato**: Guardado en **PNG**, **SVG** (vectorial de escala infinita para imprenta), **PDF** y **JPEG**.
+Autor: **Erick David Mejía Pérez · NightRaven**
 
 ---
 
-## 🛠️ Requisitos e Instalación
+## Características Principales
 
-Este proyecto utiliza **`uv`** (el administrador de paquetes ultrarrápido de Python) o el gestor estándar **`pip`**.
+- **12 Tipos de Contenido (Payloads):**
+  - **URL**: Sitios web con protocolo `http`/`https` normalizado.
+  - **WhatsApp**: Enlace directo `wa.me/<número>?text=<mensaje>`.
+  - **Wi-Fi**: Red escaneable (`WPA / WPA2`, `WEP`, `Sin clave`) y soporte para red oculta.
+  - **vCard 3.0**: Ficha de contacto digital (Nombre, Apellido, Organización, Teléfono, Correo y Sitio web).
+  - **Correo**: `mailto:` con destinatario, asunto y mensaje.
+  - **SMS**: `smsto:` con número y mensaje.
+  - **Teléfono**: Marcado directo `tel:`.
+  - **Ubicación (Geo)**: Coordenadas geográficas `geo:lat,lng` con validación de rango.
+  - **Texto libre**: Texto plano o notas.
+  - **Evento (vCalendar)**: Formato RFC 5545 (`BEGIN:VCALENDAR`) con título, ubicación, inicio y fin.
+  - **Bitcoin**: Dirección wallet, monto en BTC y etiqueta opcional.
+  - **Masivo (Lote)**: Importación desde `.txt` / `.csv` y exportación por lotes con el diseño actual aplicado.
 
-### Opción A: Usando `uv` (Recomendado)
+- **Estudio de Diseño organizado en 4 pestañas:**
+  - **Estilo**: Presets rápidos (incluido *NightRaven*), 14 formas de módulos, marcos y centros de ojos independientes (incluyendo *Corazón*), escala de módulo y radio de tarjeta con lectura numérica en vivo.
+  - **Colores**: Selectores con código hex en `JetBrains Mono`, contraste automático de etiquetas, intercambio rápido módulos/fondo y paleta normativa NightRaven.
+  - **Logo**: Carga de imagen (`PNG`, `JPG`, `WEBP`), galería de iconos rápidos, fondo protector configurable y proporción ajustable.
+  - **Texto y Salida**: Encabezado superior, leyenda inferior (autoajustados para evitar desbordamientos), tipografía, resolución (`300px` a `2400px`), margen exterior y nivel de corrección de errores (`L`, `M`, `Q`, `H`).
 
-1. Clonar el repositorio:
-   ```bash
-   git clone https://github.com/nightRaven77/QR-Generator.git
-   cd QR-Generator
-   ```
-
-2. Ejecutar la aplicación directamente:
-   ```bash
-   uv run main.py
-   ```
-
-### Opción B: Usando `pip` estándar
-
-1. Instalar las dependencias:
-   ```bash
-   pip install customtkinter qrcode Pillow pyinstaller
-   ```
-
-2. Iniciar la aplicación:
-   ```bash
-   python main.py
-   ```
+- **UX, Accesibilidad y Exportación:**
+  - Conmutador instantáneo **Tema Oscuro (Obsidian `#111827`) / Tema Claro (`#F8FAFC`)**.
+  - Validación de contraste **WCAG 2.1** en tiempo real en 3 niveles (Óptimo `≥ 7.0:1`, Aceptable `≥ 4.5:1`, Bajo contraste `< 4.5:1`).
+  - Notificaciones **toast inline** no bloqueantes y atajos de teclado (`Cmd/Ctrl + S` para guardar, `Cmd/Ctrl + Shift + C` para copiar).
+  - Exportación individual y masiva en **PNG**, **SVG**, **PDF** y **JPEG**, además de copia directa al portapapeles en macOS y Windows.
 
 ---
 
-## 📦 Compilación para Windows (`.exe`)
+## Requisitos, Ejecución y Pruebas
 
-El script de compilación genera un ejecutable autónomo listo para distribuir:
+### Usando `uv` (Recomendado)
+
+```bash
+git clone https://github.com/nightRaven77/QR-Generator.git
+cd QR-Generator
+uv run main.py
+```
+
+### Usando `pip` estándar
+
+```bash
+pip install customtkinter pillow qrcode pyinstaller
+python main.py
+```
+
+### Linter y Suite de Pruebas
+
+```bash
+uv run ruff check main.py qrDinamico.py payloads.py build_exe.py theme.py icons.py tests
+uv run python -m unittest discover -s tests -v
+```
+
+---
+
+## Compilación de Ejecutable
 
 ```bash
 uv run build_exe.py
 ```
-*(O `python build_exe.py` si no utilizas uv)*
 
-El ejecutable compilado se guardará en la carpeta `dist/QRGenerator.exe`.
+El ejecutable se genera en `dist/` junto con los recursos de `media/` (incluyendo `media/brand/` y `media/favicon.ico`).
 
 ---
 
-## 📂 Estructura del Proyecto
+## Estructura del Proyecto
 
-```
+```text
 QR-Generator/
-├── media/               # Recursos multimedia (favicon, marcas predeterminadas)
-│   └── brands/          # Iconos de marcas (WhatsApp, Instagram, FB, Wi-Fi, etc.)
-├── build_exe.py         # Script para empaquetar la aplicación a .exe con PyInstaller
+├── media/
+│   ├── brand/           # Originales, variantes y renders PNG NightRaven
+│   ├── brands/          # Iconos rápidos de marcas para QR
+│   └── favicon.ico      # Favicon multi-resolución generado desde el mark oficial
+├── tests/               # Pruebas unitarias de payloads, motor QR y cumplimiento de marca
+├── theme.py             # Tokens de color, tipografía y mapas de traducción NightRaven
+├── icons.py             # Iconografía geométrica monocroma renderizada con Pillow
+├── payloads.py          # Formateadores y validadores para los 12 tipos de QR
+├── qrDinamico.py        # Motor de renderizado visual, análisis WCAG y exportación
 ├── main.py              # Interfaz gráfica principal (CustomTkinter)
-├── qrDinamico.py        # Motor de renderizado visual y exportación de QR
-├── payloads.py          # Formateador de datos para los 12 tipos de códigos QR
-├── pyproject.toml       # Dependencias y metadatos del proyecto
-└── README.md            # Documentación del proyecto
+├── build_exe.py         # Script de empaquetado PyInstaller
+└── pyproject.toml       # Dependencias y metadatos del proyecto
 ```
-
----
-
-## 🤝 Créditos y Tecnologías
-
-- [CustomTkinter](https://github.com/TomSchimansky/CustomTkinter) - Interfaz visual moderna en modo oscuro/claro.
-- [Google Stitch MCP](https://stitch.google) - Prototipado y sistema de diseño visual UI (Pro Studio Logic).
-- [qrcode](https://github.com/lincolnloop/python-qrcode) - Generador de matriz de códigos QR.
-- [Pillow](https://python-pillow.org/) - Manipulación y renderizado gráfico de imágenes.

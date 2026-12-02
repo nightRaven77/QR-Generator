@@ -1,16 +1,26 @@
+"""Motor de renderizado visual de alta resolución, SVG vectorial y análisis WCAG."""
+
+import base64
+import html
 import os
-import math
-import sys
 import subprocess
+import sys
+import tempfile
 from io import BytesIO
-from PIL import Image, ImageDraw, ImageFont
+
 import qrcode
+from PIL import Image, ImageDraw, ImageFont
 from qrcode.constants import (
+    ERROR_CORRECT_H,
     ERROR_CORRECT_L,
     ERROR_CORRECT_M,
     ERROR_CORRECT_Q,
-    ERROR_CORRECT_H
 )
+from qrcode.exceptions import DataOverflowError
+
+
+class QRDataOverflowError(ValueError):
+    """Error controlado cuando el contenido excede la capacidad máxima del estándar QR."""
 
 ERROR_CORRECTION_MAP = {
     "L": ERROR_CORRECT_L,
@@ -20,31 +30,78 @@ ERROR_CORRECTION_MAP = {
 }
 
 FONT_FAMILY_MAP = {
-    "Sans-Serif": ["Helvetica", "Helvetica Neue", "Arial", "DejaVuSans-Bold", "LiberationSans-Bold"],
+    "Sans-Serif": [
+        "Inter-Bold",
+        "Inter",
+        "SF Pro Display",
+        "Helvetica Neue",
+        "Helvetica",
+        "Arial",
+        "DejaVuSans-Bold",
+        "LiberationSans-Bold",
+    ],
     "Serif": ["Times New Roman", "Times", "Georgia", "DejaVuSerif-Bold", "LiberationSerif-Bold"],
-    "Monospace": ["Courier New", "Courier", "Menlo", "DejaVuSansMono-Bold", "LiberationMono-Bold"],
+    "Monospace": [
+        "JetBrainsMono-Bold",
+        "JetBrains Mono",
+        "Consolas",
+        "Menlo",
+        "Courier New",
+        "DejaVuSansMono-Bold",
+    ],
     "Trebuchet": ["Trebuchet MS", "Arial"],
     "Impact": ["Impact", "Arial Black", "Helvetica-Bold"],
-    "Futura": ["Futura", "Avenir", "Century Gothic", "Arial"]
+    "Futura": ["Futura", "Avenir", "Century Gothic", "Arial"],
 }
 
-def hex_to_rgb(hex_str) -> tuple:
-    """Convierte cadena Hex (#RRGGBB o RRGGBB) o tupla a Tupla RGB (R, G, B)"""
+SVG_FONT_STACK_MAP = {
+    "Sans-Serif": "Inter, 'Helvetica Neue', Arial, sans-serif",
+    "Serif": "Georgia, 'Times New Roman', serif",
+    "Monospace": "'JetBrains Mono', Consolas, Menlo, monospace",
+    "Trebuchet": "'Trebuchet MS', Arial, sans-serif",
+    "Impact": "Impact, 'Arial Black', sans-serif",
+    "Futura": "Futura, Avenir, 'Century Gothic', sans-serif",
+}
+
+
+def hex_to_rgb(hex_str) -> tuple[int, int, int]:
+    """Convierte cadena Hex (#RRGGBB o #RGB) o tupla a Tupla RGB (R, G, B)."""
     if isinstance(hex_str, tuple):
-        return hex_str[:3]
+        return tuple(int(v) for v in hex_str[:3])
     if not isinstance(hex_str, str):
         return (0, 0, 0)
-    hex_str = hex_str.lstrip('#')
-    if len(hex_str) == 3:
-        hex_str = "".join([c*2 for c in hex_str])
-    if len(hex_str) != 6:
+    cleaned = hex_str.strip().lstrip("#")
+    if len(cleaned) == 3:
+        cleaned = "".join(c * 2 for c in cleaned)
+    if len(cleaned) != 6:
         return (0, 0, 0)
-    return tuple(int(hex_str[i:i+2], 16) for i in (0, 2, 4))
+    try:
+        return (int(cleaned[0:2], 16), int(cleaned[2:4], 16), int(cleaned[4:6], 16))
+    except ValueError:
+        return (0, 0, 0)
+
+
+def rgb_to_hex(color) -> str:
+    """Normaliza tupla RGB o cadena Hex a formato #RRGGBB."""
+    r, g, b = hex_to_rgb(color)
+    return f"#{r:02x}{g:02x}{b:02x}"
+
+
+def flatten_rgba_to_rgb(img: Image.Image, matte_color="#ffffff") -> Image.Image:
+    """Compone una imagen RGBA sobre un fondo RGB sólido para evitar esquinas negras en JPEG/PDF."""
+    if img.mode != "RGBA":
+        return img.convert("RGB")
+    matte_rgb = hex_to_rgb(matte_color)
+    bg = Image.new("RGB", img.size, matte_rgb)
+    bg.paste(img, (0, 0), img.split()[3])
+    return bg
+
 
 def calculate_contrast_ratio(color1: tuple, color2: tuple) -> float:
     """Calcula la relación de contraste de color según el estándar WCAG 2.1 (W3C)."""
+
     def relative_luminance(rgb: tuple) -> float:
-        r, g, b = [x / 255.0 for x in rgb]
+        r, g, b = [x / 255.0 for x in rgb[:3]]
         r = r / 12.92 if r <= 0.03928 else ((r + 0.055) / 1.055) ** 2.4
         g = g / 12.92 if g <= 0.03928 else ((g + 0.055) / 1.055) ** 2.4
         b = b / 12.92 if b <= 0.03928 else ((b + 0.055) / 1.055) ** 2.4
@@ -52,12 +109,11 @@ def calculate_contrast_ratio(color1: tuple, color2: tuple) -> float:
 
     l1 = relative_luminance(color1)
     l2 = relative_luminance(color2)
-    lighter = max(l1, l2)
-    darker = min(l1, l2)
-    return (lighter + 0.05) / (darker + 0.05)
+    return (max(l1, l2) + 0.05) / (min(l1, l2) + 0.05)
+
 
 def is_finder_pattern(r: int, c: int, matrix_size: int) -> bool:
-    """Determina si una celda (r, c) pertenece a uno de los 3 Finder Patterns (7x7)"""
+    """Determina si una celda (r, c) pertenece a uno de los 3 Finder Patterns (7x7)."""
     if r < 7 and c < 7:
         return True
     if r < 7 and c >= matrix_size - 7:
@@ -66,8 +122,9 @@ def is_finder_pattern(r: int, c: int, matrix_size: int) -> bool:
         return True
     return False
 
+
 def get_best_system_font(font_size: int, font_family: str = "Sans-Serif"):
-    """Busca la fuente según la familia elegida (Sans-Serif, Serif, Monospace, Trebuchet, Impact, Futura)"""
+    """Busca la fuente según la familia elegida con fallback seguro."""
     candidates = FONT_FAMILY_MAP.get(font_family, FONT_FAMILY_MAP["Sans-Serif"])
     for font_name in candidates:
         try:
@@ -75,35 +132,167 @@ def get_best_system_font(font_size: int, font_family: str = "Sans-Serif"):
         except Exception:
             pass
     try:
-        return ImageFont.load_default()
+        return ImageFont.load_default(size=font_size)
     except Exception:
-        return None
+        try:
+            return ImageFont.load_default()
+        except Exception:
+            return None
 
-def draw_custom_rounded_cell(draw, x, y, box_size, radius, fill_rgb, back_rgb, tl=True, tr=True, br=True, bl=True):
-    """Dibuja una celda con esquinas redondeadas seleccionables sin el bug interno de Pillow."""
-    draw.rectangle([x, y, x + box_size, y + box_size], fill=fill_rgb)
-    r = min(radius, box_size // 2)
-    if r <= 0:
+
+def _fit_text_font(text: str, requested_size: int, font_family: str, max_width: int):
+    """Ajusta progresivamente el tamaño de fuente para evitar desbordamiento horizontal."""
+    measurer = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
+    size = max(10, int(requested_size))
+    font = get_best_system_font(size, font_family)
+    if not font or not text:
+        return font, (0, 0, 0, 0), size
+    while size > 10:
+        bbox = measurer.textbbox((0, 0), text, font=font)
+        if (bbox[2] - bbox[0]) <= max_width:
+            return font, bbox, size
+        size -= 1
+        font = get_best_system_font(size, font_family)
+    bbox = measurer.textbbox((0, 0), text, font=font)
+    return font, bbox, size
+
+
+def draw_custom_rounded_cell(
+    draw, x, y, box_size, radius, fill_rgb, back_rgb, tl=True, tr=True, br=True, bl=True
+):
+    """Dibuja una celda con esquinas redondeadas seleccionables usando coordenadas exactas."""
+    x0, y0 = int(x), int(y)
+    w = int(box_size)
+    x1, y1 = x0 + w - 1, y0 + w - 1
+    if w <= 1:
+        draw.rectangle([x0, y0, x1, y1], fill=fill_rgb)
         return
-    d = r * 2
-    if tl:
-        draw.rectangle([x, y, x + r, y + r], fill=back_rgb)
-        draw.pieslice([x, y, x + d, y + d], start=180, end=270, fill=fill_rgb)
-    if tr:
-        draw.rectangle([x + box_size - r, y, x + box_size, y + r], fill=back_rgb)
-        draw.pieslice([x + box_size - d, y, x + box_size, y + d], start=270, end=360, fill=fill_rgb)
-    if br:
-        draw.rectangle([x + box_size - r, y + box_size - r, x + box_size, y + box_size], fill=back_rgb)
-        draw.pieslice([x + box_size - d, y + box_size - d, x + box_size, y + box_size], start=0, end=90, fill=fill_rgb)
-    if bl:
-        draw.rectangle([x, y + box_size - r, x + r, y + box_size], fill=back_rgb)
-        draw.pieslice([x, y + box_size - d, x + d, y + box_size], start=90, end=180, fill=fill_rgb)
+
+    max_safe_r = max(0, (w - 4) // 2)
+    r = min(int(radius), max_safe_r)
+    if r <= 0 or (not tl and not tr and not br and not bl):
+        draw.rectangle([x0, y0, x1, y1], fill=fill_rgb)
+        return
+
+    if tl and tr and br and bl and radius >= w * 0.45:
+        draw.ellipse([x0, y0, x1, y1], fill=fill_rgb)
+        return
+
+    draw.rounded_rectangle([x0, y0, x1, y1], radius=r, fill=fill_rgb, corners=(tl, tr, br, bl))
+
+
+def _draw_heart_polygon(draw, cx: float, cy: float, width: float, fill_rgb: tuple):
+    """Dibuja un corazón geométrico suave centrado en (cx, cy)."""
+    hw = width / 2.0
+    points = [
+        (cx, cy + hw * 0.85),
+        (cx - hw * 0.90, cy - hw * 0.02),
+        (cx - hw * 0.85, cy - hw * 0.42),
+        (cx - hw * 0.45, cy - hw * 0.78),
+        (cx, cy - hw * 0.34),
+        (cx + hw * 0.45, cy - hw * 0.78),
+        (cx + hw * 0.85, cy - hw * 0.42),
+        (cx + hw * 0.90, cy - hw * 0.02),
+    ]
+    draw.polygon(points, fill=fill_rgb)
+
+
+def _compute_logo_layout(
+    logo_path: str,
+    qr_draw_size: int,
+    box_size: int,
+    border: int,
+    matrix_size: int,
+    logo_ratio: float,
+    logo_background_pad: bool,
+):
+    """Calcula dimensiones del logo reescalado y las celdas completas que deben despejarse."""
+    if not logo_path or not os.path.exists(logo_path):
+        return None, set(), None
+
+    try:
+        logo = Image.open(logo_path).convert("RGBA")
+    except Exception as exc:
+        print(f"Error cargando logo: {exc}")
+        return None, set(), None
+
+    lw, lh = logo.size
+    if lw <= 0 or lh <= 0:
+        return None, set(), None
+
+    logo_target_size = max(16, round(qr_draw_size * logo_ratio))
+    scale = logo_target_size / float(max(lw, lh))
+    new_w = max(1, round(lw * scale))
+    new_h = max(1, round(lh * scale))
+    if (new_w, new_h) != (lw, lh):
+        logo = logo.resize((new_w, new_h), Image.Resampling.LANCZOS)
+
+    pos_x = (qr_draw_size - new_w) // 2
+    pos_y = (qr_draw_size - new_h) // 2
+
+    pad = max(2, round(box_size * 0.45)) if logo_background_pad else max(2, round(box_size * 0.25))
+    bg_x0 = pos_x - pad
+    bg_y0 = pos_y - pad
+    bg_w = new_w + pad * 2
+    bg_h = new_h + pad * 2
+    bg_box = (bg_x0, bg_y0, bg_w, bg_h)
+
+    # Whole-Cell Knockout: omitir celdas completas que intersecten la zona del logo + margen
+    knockout_cells: set[tuple[int, int]] = set()
+    guard = box_size * 0.12
+    kx0 = bg_x0 - guard
+    ky0 = bg_y0 - guard
+    kx1 = bg_x0 + bg_w + guard
+    ky1 = bg_y0 + bg_h + guard
+
+    for r in range(matrix_size):
+        cy0 = (r + border) * box_size
+        cy1 = cy0 + box_size
+        if cy1 <= ky0 or cy0 >= ky1:
+            continue
+        for c in range(matrix_size):
+            if is_finder_pattern(r, c, matrix_size):
+                continue
+            cx0 = (c + border) * box_size
+            cx1 = cx0 + box_size
+            if cx1 > kx0 and cx0 < kx1:
+                knockout_cells.add((r, c))
+
+    return (logo, pos_x, pos_y), knockout_cells, bg_box
+
+
+def _build_qr_matrix(data: str, error_correction: str) -> list[list[bool]]:
+    ec_code = error_correction.upper()
+    ec_level = ERROR_CORRECTION_MAP.get(ec_code, ERROR_CORRECT_H)
+    qr = qrcode.QRCode(version=None, error_correction=ec_level, box_size=1, border=0)
+    qr.add_data(data)
+    try:
+        qr.make(fit=True)
+    except (DataOverflowError, ValueError) as exc:
+        raise QRDataOverflowError(
+            f"El contenido excede la capacidad máxima QR para corrección {ec_code}. "
+            "Reduce el texto o cambia a un nivel de corrección menor (L o M)."
+        ) from exc
+    return qr.get_matrix()
+
+
+def assess_logo_scannability(has_logo: bool, logo_ratio: float, error_correction: str) -> str | None:
+    """Evalúa si la combinación de logo central y corrección de errores compromete la lectura."""
+    if not has_logo:
+        return None
+    ec_code = (error_correction or "H").upper()
+    if ec_code == "L":
+        return "Logo con corrección L (7%): sube corrección de errores a Q o H."
+    if ec_code == "M" and logo_ratio > 0.24:
+        return "Logo grande (>24%) con corrección M: sube a Q/H o reduce el logo."
+    return None
+
 
 def makeQRDinamico(
     data: str,
     logo_path: str = None,
     back_color: tuple = (255, 255, 255),
-    module_color: tuple = (9, 9, 11),
+    module_color: tuple = (17, 24, 39),
     finder_frame_color: tuple = None,
     finder_center_color: tuple = None,
     logo_background_color: tuple = None,
@@ -122,255 +311,286 @@ def makeQRDinamico(
     bottom_caption_color: tuple = None,
     bottom_caption_size: int = 24,
     font_family: str = "Sans-Serif",
-    target_resolution: int = 1200,
+    target_resolution: int | None = 1200,
     canvas_padding_px: int = 40,
-    box_size: int = 14,
-    border: int = 4
+    box_size: int | None = None,
+    border: int = 4,
 ) -> Image.Image:
-    """
-    Genera la imagen PIL del código QR con espaciado vertical estrecho para textos y selección de tipografía.
-    """
-    if not data:
-        data = "https://homielab.com"
+    """Genera la imagen PIL del código QR a resolución nativa con supersampling 2x."""
+    if not data or not str(data).strip():
+        raise ValueError("El contenido del QR no puede estar vacío.")
 
-    ec_level = ERROR_CORRECTION_MAP.get(error_correction.upper(), ERROR_CORRECT_H)
     back_rgb = hex_to_rgb(back_color)
     module_rgb = hex_to_rgb(module_color)
     ff_rgb = hex_to_rgb(finder_frame_color) if finder_frame_color else module_rgb
     fc_rgb = hex_to_rgb(finder_center_color) if finder_center_color else ff_rgb
     logo_bg_rgb = hex_to_rgb(logo_background_color) if logo_background_color else back_rgb
-
     head_rgb = hex_to_rgb(top_heading_color) if top_heading_color else module_rgb
     cap_rgb = hex_to_rgb(bottom_caption_color) if bottom_caption_color else module_rgb
 
-    # Generar matriz QR
-    qr = qrcode.QRCode(
-        version=None,
-        error_correction=ec_level,
-        box_size=1,
-        border=0
-    )
-    qr.add_data(data)
-    qr.make(fit=True)
-    matrix = qr.get_matrix()
+    matrix = _build_qr_matrix(data, error_correction)
     matrix_size = len(matrix)
-
     total_cells = matrix_size + (border * 2)
-    qr_draw_size = total_cells * box_size
 
+    target_w = int(target_resolution) if (target_resolution and target_resolution > 0) else 600
+    supersample = 2
+    work_w = target_w * supersample
+    scale_factor = work_w / 560.0
+
+    pad_px = max(0, round(canvas_padding_px * scale_factor))
+    if box_size is None:
+        available_qr_w = max(total_cells * 12, work_w - (pad_px * 2))
+        work_box = max(12, round(available_qr_w / float(total_cells)))
+    else:
+        work_box = max(12, int(box_size) * supersample)
+
+    qr_draw_size = total_cells * work_box
     qr_canvas = Image.new("RGBA", (qr_draw_size, qr_draw_size), back_rgb + (255,))
     draw = ImageDraw.Draw(qr_canvas)
 
-    m_scale = max(0.5, min(1.0, module_scale))
-    m_pad = int((1.0 - m_scale) * (box_size / 2.0))
+    logo_info, knockout_cells, bg_box = _compute_logo_layout(
+        logo_path, qr_draw_size, work_box, border, matrix_size, logo_ratio, logo_background_pad
+    )
 
-    # 1. Dibujar Módulos del Cuerpo
+    m_scale = max(0.5, min(1.0, module_scale))
+    m_pad = int((1.0 - m_scale) * (work_box / 2.0))
+
+    def has_body_cell(rr: int, cc: int) -> bool:
+        return (
+            0 <= rr < matrix_size
+            and 0 <= cc < matrix_size
+            and matrix[rr][cc]
+            and not is_finder_pattern(rr, cc, matrix_size)
+            and (rr, cc) not in knockout_cells
+        )
+
+    # 1. Dibujar Módulos del Cuerpo (coordenadas exactas x1 = x + w - 1)
     for r in range(matrix_size):
         for c in range(matrix_size):
-            if matrix[r][c] and not is_finder_pattern(r, c, matrix_size):
-                x = (c + border) * box_size
-                y = (r + border) * box_size
+            if not has_body_cell(r, c):
+                continue
 
-                mx1 = x + m_pad
-                my1 = y + m_pad
-                mx2 = x + box_size - m_pad
-                my2 = y + box_size - m_pad
-                mw = mx2 - mx1
+            x = (c + border) * work_box
+            y = (r + border) * work_box
+            mx0 = x + m_pad
+            my0 = y + m_pad
+            mw = max(2, work_box - (2 * m_pad))
+            mx1 = mx0 + mw - 1
+            my1 = my0 + mw - 1
 
-                has_left = (c > 0) and matrix[r][c-1] and not is_finder_pattern(r, c-1, matrix_size)
-                has_right = (c < matrix_size - 1) and matrix[r][c+1] and not is_finder_pattern(r, c+1, matrix_size)
-                has_top = (r > 0) and matrix[r-1][c] and not is_finder_pattern(r-1, c, matrix_size)
-                has_bottom = (r < matrix_size - 1) and matrix[r+1][c] and not is_finder_pattern(r+1, c, matrix_size)
+            has_left = has_body_cell(r, c - 1)
+            has_right = has_body_cell(r, c + 1)
+            has_top = has_body_cell(r - 1, c)
+            has_bottom = has_body_cell(r + 1, c)
 
-                if module_shape in ["dots", "circle"]:
-                    pad = int(box_size * 0.12)
-                    draw.ellipse([mx1 + pad, my1 + pad, mx2 - pad, my2 - pad], fill=module_rgb)
+            if module_shape in ["dots", "circle"]:
+                pad = max(1, round(mw * 0.10))
+                draw.ellipse([mx0 + pad, my0 + pad, mx1 - pad, my1 - pad], fill=module_rgb)
 
-                elif module_shape == "organic":
-                    draw_custom_rounded_cell(draw, mx1, my1, mw, int(mw * 0.42), module_rgb, back_rgb, True, True, True, True)
+            elif module_shape == "organic":
+                draw_custom_rounded_cell(
+                    draw, mx0, my0, mw, round(mw * 0.36), module_rgb, back_rgb, True, True, True, True
+                )
 
-                elif module_shape in ["leaf", "teardrop"]:
-                    draw_custom_rounded_cell(draw, mx1, my1, mw, int(mw * 0.45), module_rgb, back_rgb, False, True, True, True)
+            elif module_shape in ["leaf", "teardrop"]:
+                draw_custom_rounded_cell(
+                    draw, mx0, my0, mw, round(mw * 0.42), module_rgb, back_rgb, False, True, True, True
+                )
 
-                elif module_shape == "soft_rounded":
-                    draw_custom_rounded_cell(draw, mx1, my1, mw, int(mw * 0.3), module_rgb, back_rgb, True, True, True, True)
+            elif module_shape == "soft_rounded":
+                draw_custom_rounded_cell(
+                    draw, mx0, my0, mw, round(mw * 0.28), module_rgb, back_rgb, True, True, True, True
+                )
 
-                elif module_shape == "gapped_square":
-                    gap = int(box_size * 0.12)
-                    draw.rectangle([x + gap, y + gap, x + box_size - gap, y + box_size - gap], fill=module_rgb)
+            elif module_shape == "gapped_square":
+                gap = max(1, round(mw * 0.12))
+                draw.rectangle(
+                    [mx0 + gap, my0 + gap, mx1 - gap, my1 - gap],
+                    fill=module_rgb,
+                )
 
-                elif module_shape == "diamond":
-                    cx, cy = x + box_size / 2, y + box_size / 2
-                    h_w = mw / 2.2
-                    points = [(cx, cy - h_w), (cx + h_w, cy), (cx, cy + h_w), (cx - h_w, cy)]
-                    draw.polygon(points, fill=module_rgb)
+            elif module_shape == "diamond":
+                cx, cy = x + work_box / 2.0, y + work_box / 2.0
+                hw = mw / 2.15
+                draw.polygon([(cx, cy - hw), (cx + hw, cy), (cx, cy + hw), (cx - hw, cy)], fill=module_rgb)
 
-                elif module_shape == "pebble":
-                    pad = int(box_size * 0.1)
-                    draw.ellipse([mx1 + pad, my1 + pad, mx2 - pad, my2 - pad], fill=module_rgb)
+            elif module_shape == "pebble":
+                pad = max(1, round(mw * 0.08))
+                draw.ellipse([mx0 + pad, my0 + pad, mx1 - pad, my1 - pad], fill=module_rgb)
 
-                elif module_shape == "star":
-                    cx, cy = x + box_size / 2, y + box_size / 2
-                    q_w = mw / 4
-                    points = [
-                        (cx, cy - mw/2), (cx + q_w, cy - q_w), (cx + mw/2, cy), (cx + q_w, cy + q_w),
-                        (cx, cy + mw/2), (cx - q_w, cy + q_w), (cx - mw/2, cy), (cx - q_w, cy - q_w)
-                    ]
-                    draw.polygon(points, fill=module_rgb)
+            elif module_shape == "star":
+                cx, cy = x + work_box / 2.0, y + work_box / 2.0
+                hw = mw / 2.0
+                qw = mw / 4.2
+                points = [
+                    (cx, cy - hw),
+                    (cx + qw, cy - qw),
+                    (cx + hw, cy),
+                    (cx + qw, cy + qw),
+                    (cx, cy + hw),
+                    (cx - qw, cy + qw),
+                    (cx - hw, cy),
+                    (cx - qw, cy - qw),
+                ]
+                draw.polygon(points, fill=module_rgb)
 
-                elif module_shape == "heart":
-                    cx, cy = x + box_size / 2, y + box_size / 2
-                    h_w = mw / 2
-                    points = [
-                        (cx, cy + h_w * 0.8), (cx - h_w * 0.9, cy), (cx - h_w * 0.4, cy - h_w * 0.8),
-                        (cx, cy - h_w * 0.3), (cx + h_w * 0.4, cy - h_w * 0.8), (cx + h_w * 0.9, cy)
-                    ]
-                    draw.polygon(points, fill=module_rgb)
+            elif module_shape == "heart":
+                _draw_heart_polygon(draw, x + work_box / 2.0, y + work_box / 2.0, mw, module_rgb)
 
-                elif module_shape == "cross":
-                    cx, cy = x + box_size / 2, y + box_size / 2
-                    w3 = mw / 3
-                    draw.rectangle([cx - w3/2, cy - mw/2, cx + w3/2, cy + mw/2], fill=module_rgb)
-                    draw.rectangle([cx - mw/2, cy - w3/2, cx + mw/2, cy + w3/2], fill=module_rgb)
+            elif module_shape == "cross":
+                cx, cy = x + work_box / 2.0, y + work_box / 2.0
+                w3 = mw / 3.0
+                draw.rectangle([cx - w3 / 2, cy - mw / 2, cx + w3 / 2, cy + mw / 2], fill=module_rgb)
+                draw.rectangle([cx - mw / 2, cy - w3 / 2, cx + mw / 2, cy + w3 / 2], fill=module_rgb)
 
-                elif module_shape == "rounded":
-                    tl = (not has_top) and (not has_left)
-                    tr = (not has_top) and (not has_right)
-                    br = (not has_bottom) and (not has_right)
-                    bl = (not has_bottom) and (not has_left)
-                    draw_custom_rounded_cell(draw, x, y, box_size, int(box_size * 0.45), module_rgb, back_rgb, tl, tr, br, bl)
+            elif module_shape == "rounded":
+                tl = (not has_top) and (not has_left)
+                tr = (not has_top) and (not has_right)
+                br = (not has_bottom) and (not has_right)
+                bl = (not has_bottom) and (not has_left)
+                draw_custom_rounded_cell(
+                    draw, x, y, work_box, round(work_box * 0.48), module_rgb, back_rgb, tl, tr, br, bl
+                )
 
-                elif module_shape == "horizontal_bars":
-                    hx1 = x if has_left else (x + int(box_size * 0.1))
-                    hx2 = (x + box_size) if has_right else (x + box_size - int(box_size * 0.1))
-                    hy1 = y + int(box_size * 0.16)
-                    hy2 = y + box_size - int(box_size * 0.16)
-                    draw.rectangle([hx1, hy1, hx2, hy2], fill=module_rgb)
+            elif module_shape == "horizontal_bars":
+                hx0 = x if has_left else (x + round(work_box * 0.10))
+                hx1 = (x + work_box - 1) if has_right else (x + work_box - round(work_box * 0.10) - 1)
+                hy0 = y + round(work_box * 0.15)
+                hy1 = y + work_box - round(work_box * 0.15) - 1
+                draw.rectangle([hx0, hy0, hx1, hy1], fill=module_rgb)
 
-                elif module_shape == "vertical_bars":
-                    vx1 = x + int(box_size * 0.16)
-                    vx2 = x + box_size - int(box_size * 0.16)
-                    vy1 = y if has_top else (y + int(box_size * 0.1))
-                    vy2 = (y + box_size) if has_bottom else (y + box_size - int(box_size * 0.1))
-                    draw.rectangle([vx1, vy1, vx2, vy2], fill=module_rgb)
+            elif module_shape == "vertical_bars":
+                vx0 = x + round(work_box * 0.15)
+                vx1 = x + work_box - round(work_box * 0.15) - 1
+                vy0 = y if has_top else (y + round(work_box * 0.10))
+                vy1 = (y + work_box - 1) if has_bottom else (y + work_box - round(work_box * 0.10) - 1)
+                draw.rectangle([vx0, vy0, vx1, vy1], fill=module_rgb)
 
-                else: # square
-                    draw.rectangle([x, y, x + box_size, y + box_size], fill=module_rgb)
+            else:  # square
+                draw.rectangle([mx0, my0, mx1, my1], fill=module_rgb)
 
-    # 2. Dibujar Finder Patterns
+    # 2. Dibujar Finder Patterns con radios concéntricos exactos
     finder_positions = [
         (0, 0),
         (0, matrix_size - 7),
-        (matrix_size - 7, 0)
+        (matrix_size - 7, 0),
     ]
 
     for r_off, c_off in finder_positions:
-        fx = (c_off + border) * box_size
-        fy = (r_off + border) * box_size
-        fw = 7 * box_size
+        fx = (c_off + border) * work_box
+        fy = (r_off + border) * work_box
+        fw = 7 * work_box
+        fx1 = fx + fw - 1
+        fy1 = fy + fw - 1
+        inner_pad = work_box
+        ix0, iy0 = fx + inner_pad, fy + inner_pad
+        ix1, iy1 = fx1 - inner_pad, fy1 - inner_pad
+        iw = fw - (2 * inner_pad)
 
-        draw.rectangle([fx, fy, fx + fw, fy + fw], fill=back_rgb)
+        draw.rectangle([fx, fy, fx1, fy1], fill=back_rgb)
 
         if finder_frame_shape == "circle":
-            draw.ellipse([fx, fy, fx + fw, fy + fw], fill=ff_rgb)
-            inner_pad = box_size
-            draw.ellipse([fx + inner_pad, fy + inner_pad, fx + fw - inner_pad, fy + fw - inner_pad], fill=back_rgb)
+            draw.ellipse([fx, fy, fx1, fy1], fill=ff_rgb)
+            draw.ellipse([ix0, iy0, ix1, iy1], fill=back_rgb)
         elif finder_frame_shape in ["soft_square", "rounded"]:
-            radius = int(box_size * 1.5)
-            draw.rounded_rectangle([fx, fy, fx + fw, fy + fw], radius=radius, fill=ff_rgb)
-            inner_pad = box_size
-            draw.rounded_rectangle([fx + inner_pad, fy + inner_pad, fx + fw - inner_pad, fx + fw - inner_pad], radius=int(radius * 0.6), fill=back_rgb)
+            outer_r = round(work_box * 1.85)
+            inner_r = max(0, outer_r - work_box)
+            draw.rounded_rectangle([fx, fy, fx1, fy1], radius=outer_r, fill=ff_rgb)
+            draw.rounded_rectangle([ix0, iy0, ix1, iy1], radius=inner_r, fill=back_rgb)
         elif finder_frame_shape == "leaf":
-            draw_custom_rounded_cell(draw, fx, fy, fw, int(box_size * 2.2), ff_rgb, back_rgb, False, True, True, True)
-            inner_pad = box_size
-            draw_custom_rounded_cell(draw, fx + inner_pad, fy + inner_pad, fw - 2 * inner_pad, int(box_size * 1.2), back_rgb, ff_rgb, False, True, True, True)
+            outer_r = round(work_box * 2.2)
+            inner_r = max(0, outer_r - work_box)
+            draw_custom_rounded_cell(draw, fx, fy, fw, outer_r, ff_rgb, back_rgb, False, True, True, True)
+            draw_custom_rounded_cell(draw, ix0, iy0, iw, inner_r, back_rgb, ff_rgb, False, True, True, True)
         elif finder_frame_shape == "diamond":
-            cx, cy = fx + fw / 2, fy + fw / 2
-            draw.polygon([(cx, fy), (fx + fw, cy), (cx, fy + fw), (fx, cy)], fill=ff_rgb)
-            draw.polygon([(cx, fy + box_size), (fx + fw - box_size, cy), (cx, fy + fw - box_size), (fx + box_size, cy)], fill=back_rgb)
+            cx_f, cy_f = (fx + fx1) / 2.0, (fy + fy1) / 2.0
+            draw.polygon([(cx_f, fy), (fx1, cy_f), (cx_f, fy1), (fx, cy_f)], fill=ff_rgb)
+            draw.polygon([(cx_f, iy0), (ix1, cy_f), (cx_f, iy1), (ix0, cy_f)], fill=back_rgb)
         elif finder_frame_shape == "shield":
-            draw_custom_rounded_cell(draw, fx, fy, fw, int(box_size * 2.0), ff_rgb, back_rgb, True, True, False, False)
-            inner_pad = box_size
-            draw_custom_rounded_cell(draw, fx + inner_pad, fy + inner_pad, fw - 2 * inner_pad, int(box_size * 1.2), back_rgb, ff_rgb, True, True, False, False)
-        else: # square
-            draw.rectangle([fx, fy, fx + fw, fy + fw], fill=ff_rgb)
-            inner_pad = box_size
-            draw.rectangle([fx + inner_pad, fy + inner_pad, fx + fw - inner_pad, fy + fw - inner_pad], fill=back_rgb)
+            outer_r = round(work_box * 2.0)
+            inner_r = max(0, outer_r - work_box)
+            draw_custom_rounded_cell(draw, fx, fy, fw, outer_r, ff_rgb, back_rgb, True, True, False, False)
+            draw_custom_rounded_cell(draw, ix0, iy0, iw, inner_r, back_rgb, ff_rgb, True, True, False, False)
+        else:  # square
+            draw.rectangle([fx, fy, fx1, fy1], fill=ff_rgb)
+            draw.rectangle([ix0, iy0, ix1, iy1], fill=back_rgb)
 
-        cx = fx + (2 * box_size)
-        cy = fy + (2 * box_size)
-        cw = 3 * box_size
+        cx = fx + (2 * work_box)
+        cy = fy + (2 * work_box)
+        cw = 3 * work_box
+        cx1 = cx + cw - 1
+        cy1 = cy + cw - 1
 
         if finder_center_shape == "circle":
-            draw.ellipse([cx, cy, cx + cw, cy + cw], fill=fc_rgb)
+            draw.ellipse([cx, cy, cx1, cy1], fill=fc_rgb)
         elif finder_center_shape in ["soft_square", "rounded"]:
-            radius = int(box_size * 0.5)
-            draw.rounded_rectangle([cx, cy, cx + cw, cy + cw], radius=radius, fill=fc_rgb)
+            center_r = max(2, round(work_box * 0.72))
+            draw.rounded_rectangle([cx, cy, cx1, cy1], radius=center_r, fill=fc_rgb)
         elif finder_center_shape == "diamond":
-            mcx, mcy = cx + cw / 2, cy + cw / 2
-            draw.polygon([(mcx, cy), (cx + cw, mcy), (mcx, cy + cw), (cx, mcy)], fill=fc_rgb)
+            mcx, mcy = (cx + cx1) / 2.0, (cy + cy1) / 2.0
+            draw.polygon([(mcx, cy), (cx1, mcy), (mcx, cy1), (cx, mcy)], fill=fc_rgb)
         elif finder_center_shape == "leaf":
-            draw_custom_rounded_cell(draw, cx, cy, cw, int(box_size * 0.6), fc_rgb, back_rgb, False, True, True, True)
+            draw_custom_rounded_cell(
+                draw, cx, cy, cw, round(work_box * 0.9), fc_rgb, back_rgb, False, True, True, True
+            )
         elif finder_center_shape == "star":
-            mcx, mcy = cx + cw / 2, cy + cw / 2
-            qw = cw / 4
+            mcx, mcy = (cx + cx1) / 2.0, (cy + cy1) / 2.0
+            qw = cw / 4.2
             points = [
-                (mcx, cy), (mcx + qw, mcy - qw), (cx + cw, mcy), (mcx + qw, mcy + qw),
-                (mcx, cy + cw), (mcx - qw, mcy + qw), (cx, mcy), (mcx - qw, mcy - qw)
+                (mcx, cy),
+                (mcx + qw, mcy - qw),
+                (cx1, mcy),
+                (mcx + qw, mcy + qw),
+                (mcx, cy1),
+                (mcx - qw, mcy + qw),
+                (cx, mcy),
+                (mcx - qw, mcy - qw),
             ]
             draw.polygon(points, fill=fc_rgb)
-        else: # square
-            draw.rectangle([cx, cy, cx + cw, cy + cw], fill=fc_rgb)
+        elif finder_center_shape == "heart":
+            _draw_heart_polygon(draw, (cx + cx1) / 2.0, (cy + cy1) / 2.0, cw, fc_rgb)
+        else:  # square
+            draw.rectangle([cx, cy, cx1, cy1], fill=fc_rgb)
 
-    # 3. Incrustar Logo Central
-    if logo_path and os.path.exists(logo_path):
-        try:
-            logo = Image.open(logo_path).convert("RGBA")
-            logo_target_size = int(qr_draw_size * logo_ratio)
-            logo.thumbnail((logo_target_size, logo_target_size), Image.Resampling.LANCZOS)
-            lw, lh = logo.size
+    # 3. Incrustar Logo Central sobre zona despejada
+    if logo_info is not None:
+        logo, pos_x, pos_y = logo_info
+        if logo_background_pad and bg_box is not None:
+            bx0, by0, bw, bh = bg_box
+            bg_layer = Image.new("RGBA", (bw, bh), (0, 0, 0, 0))
+            bg_draw = ImageDraw.Draw(bg_layer)
+            bg_radius = max(4, round(min(bw, bh) * 0.22))
+            bg_draw.rounded_rectangle([0, 0, bw - 1, bh - 1], radius=bg_radius, fill=logo_bg_rgb + (255,))
+            qr_canvas.paste(bg_layer, (bx0, by0), bg_layer)
+        qr_canvas.paste(logo, (pos_x, pos_y), logo)
 
-            pos_x = (qr_draw_size - lw) // 2
-            pos_y = (qr_draw_size - lh) // 2
+    # 4. Construir Lienzo Final con textos nítidos a resolución de trabajo
+    top_text = top_heading.strip() if top_heading else ""
+    bot_text = bottom_caption.strip() if bottom_caption else ""
 
-            if logo_background_pad:
-                pad = int(box_size * 0.5)
-                bg_box = Image.new("RGBA", (lw + pad * 2, lh + pad * 2), (0, 0, 0, 0))
-                draw_bg = ImageDraw.Draw(bg_box)
-                draw_bg.rounded_rectangle([0, 0, lw + pad * 2, lh + pad * 2], radius=int(box_size * 0.5), fill=logo_bg_rgb + (255,))
-                qr_canvas.paste(bg_box, (pos_x - pad, pos_y - pad), bg_box)
+    req_head_sz = max(12, round(top_heading_size * scale_factor))
+    req_cap_sz = max(12, round(bottom_caption_size * scale_factor))
+    max_text_width = max(120, qr_draw_size - (work_box * 2))
 
-            qr_canvas.paste(logo, (pos_x, pos_y), logo)
-        except Exception as e:
-            print(f"Error cargando logo: {e}")
+    font_h, tb_h, _ = (
+        _fit_text_font(top_text, req_head_sz, font_family, max_text_width)
+        if top_text
+        else (None, (0, 0, 0, 0), 0)
+    )
+    font_c, tb_c, _ = (
+        _fit_text_font(bot_text, req_cap_sz, font_family, max_text_width)
+        if bot_text
+        else (None, (0, 0, 0, 0), 0)
+    )
 
-    # 4. Construir Lienzo Final con Ajuste de Texto Ajustado
-    font_h = get_best_system_font(top_heading_size, font_family) if top_heading else None
-    font_c = get_best_system_font(bottom_caption_size, font_family) if bottom_caption else None
+    head_w = tb_h[2] - tb_h[0]
+    head_h = tb_h[3] - tb_h[1]
+    cap_w = tb_c[2] - tb_c[0]
+    cap_h = tb_c[3] - tb_c[1]
 
-    # Medir altura exacta de textos sin espacios inflados
-    dummy_img = Image.new("RGBA", (1, 1))
-    measurer = ImageDraw.Draw(dummy_img)
-
-    head_w, head_h = 0, 0
-    if top_heading and font_h:
-        tb_h = measurer.textbbox((0, 0), top_heading, font=font_h)
-        head_w = tb_h[2] - tb_h[0]
-        head_h = tb_h[3] - tb_h[1]
-
-    cap_w, cap_h = 0, 0
-    if bottom_caption and font_c:
-        tb_c = measurer.textbbox((0, 0), bottom_caption, font=font_c)
-        cap_w = tb_c[2] - tb_c[0]
-        cap_h = tb_c[3] - tb_c[1]
-
-    # Separación estrecha (text_gap de 8px a 12px)
-    text_gap = int(max(6, box_size * 0.5))
-
-    header_space = (head_h + text_gap) if top_heading else 0
-    caption_space = (cap_h + text_gap) if bottom_caption else 0
-
-    pad_px = int(canvas_padding_px)
+    text_gap = max(12, round(work_box * 0.7))
+    header_space = (head_h + text_gap) if (top_text and font_h) else 0
+    caption_space = (cap_h + text_gap) if (bot_text and font_c) else 0
 
     total_w = qr_draw_size + (pad_px * 2)
     total_h = qr_draw_size + (pad_px * 2) + header_space + caption_space
@@ -382,138 +602,518 @@ def makeQRDinamico(
     qr_y = pad_px + header_space
     final_img.paste(qr_canvas, (qr_x, qr_y), qr_canvas)
 
-    # Dibujar Top Heading ajustado
-    if top_heading and font_h:
-        tx = (total_w - head_w) // 2
-        ty = pad_px
-        final_draw.text((tx, ty), top_heading, fill=head_rgb, font=font_h)
+    if top_text and font_h:
+        tx = (total_w - head_w) // 2 - tb_h[0]
+        ty = pad_px - tb_h[1]
+        final_draw.text((tx, ty), top_text, fill=head_rgb, font=font_h)
 
-    # Dibujar Bottom Caption ajustado
-    if bottom_caption and font_c:
-        tx = (total_w - cap_w) // 2
-        ty = qr_y + qr_draw_size + (text_gap // 2)
-        final_draw.text((tx, ty), bottom_caption, fill=cap_rgb, font=font_c)
+    if bot_text and font_c:
+        tx = (total_w - cap_w) // 2 - tb_c[0]
+        ty = qr_y + qr_draw_size + (text_gap // 2) - tb_c[1]
+        final_draw.text((tx, ty), bot_text, fill=cap_rgb, font=font_c)
 
-    # Redondeo de Tarjeta Completa
     if card_corner_radius > 0:
         c_rad = int(min(total_w, total_h) * (card_corner_radius / 100.0))
         if c_rad > 0:
             mask = Image.new("L", (total_w, total_h), 0)
             mask_draw = ImageDraw.Draw(mask)
-            mask_draw.rounded_rectangle([0, 0, total_w, total_h], radius=c_rad, fill=255)
-
+            mask_draw.rounded_rectangle([0, 0, total_w - 1, total_h - 1], radius=c_rad, fill=255)
             rounded_card = Image.new("RGBA", (total_w, total_h), (0, 0, 0, 0))
             rounded_card.paste(final_img, (0, 0), mask)
             final_img = rounded_card
 
-    if target_resolution and target_resolution != total_w:
-        final_img = final_img.resize((target_resolution, int(target_resolution * (total_h / total_w))), Image.Resampling.LANCZOS)
+    # Downsample único 2x -> 1x con LANCZOS para bordes y curvas perfectas
+    out_w = target_w
+    out_h = max(1, round(out_w * (total_h / float(total_w))))
+    if (out_w, out_h) != (total_w, total_h):
+        final_img = final_img.resize((out_w, out_h), Image.Resampling.LANCZOS)
 
     return final_img
 
+
+def _svg_rounded_rect_path(
+    x: float, y: float, w: float, h: float, r: float, tl: bool, tr: bool, br: bool, bl: bool
+) -> str:
+    """Genera el comando SVG <path d='...'> para un rectángulo con esquinas selectivas."""
+    r = min(r, w / 2.0, h / 2.0)
+    if r <= 0:
+        return f"M{x:.2f},{y:.2f}h{w:.2f}v{h:.2f}h{-w:.2f}Z"
+
+    parts = []
+    parts.append(f"M{x + (r if tl else 0):.2f},{y:.2f}")
+    parts.append(f"H{x + w - (r if tr else 0):.2f}")
+    if tr:
+        parts.append(f"A{r:.2f},{r:.2f} 0 0 1 {x + w:.2f},{y + r:.2f}")
+    parts.append(f"V{y + h - (r if br else 0):.2f}")
+    if br:
+        parts.append(f"A{r:.2f},{r:.2f} 0 0 1 {x + w - r:.2f},{y + h:.2f}")
+    parts.append(f"H{x + (r if bl else 0):.2f}")
+    if bl:
+        parts.append(f"A{r:.2f},{r:.2f} 0 0 1 {x:.2f},{y + h - r:.2f}")
+    parts.append(f"V{y + (r if tl else 0):.2f}")
+    if tl:
+        parts.append(f"A{r:.2f},{r:.2f} 0 0 1 {x + r:.2f},{y:.2f}")
+    parts.append("Z")
+    return "".join(parts)
+
+
+def _svg_heart_path(cx: float, cy: float, width: float) -> str:
+    hw = width / 2.0
+    pts = [
+        (cx, cy + hw * 0.85),
+        (cx - hw * 0.90, cy - hw * 0.02),
+        (cx - hw * 0.85, cy - hw * 0.42),
+        (cx - hw * 0.45, cy - hw * 0.78),
+        (cx, cy - hw * 0.34),
+        (cx + hw * 0.45, cy - hw * 0.78),
+        (cx + hw * 0.85, cy - hw * 0.42),
+        (cx + hw * 0.90, cy - hw * 0.02),
+    ]
+    return "M" + "L".join(f"{px:.2f},{py:.2f}" for px, py in pts) + "Z"
+
+
+def generate_qr_svg(
+    data: str,
+    logo_path: str = None,
+    back_color="#ffffff",
+    module_color="#111827",
+    finder_frame_color=None,
+    finder_center_color=None,
+    logo_background_color=None,
+    module_shape: str = "square",
+    finder_frame_shape: str = "square",
+    finder_center_shape: str = "square",
+    error_correction: str = "H",
+    logo_ratio: float = 0.22,
+    logo_background_pad: bool = True,
+    module_scale: float = 1.0,
+    card_corner_radius: float = 0.0,
+    top_heading: str = "",
+    top_heading_color=None,
+    top_heading_size: int = 24,
+    bottom_caption: str = "",
+    bottom_caption_color=None,
+    bottom_caption_size: int = 24,
+    font_family: str = "Sans-Serif",
+    canvas_padding_px: int = 40,
+    border: int = 4,
+) -> str:
+    """Genera un documento SVG vectorial fiel al 100% al diseño de makeQRDinamico."""
+    if not data or not str(data).strip():
+        raise ValueError("El contenido del QR no puede estar vacío.")
+
+    back_hex = rgb_to_hex(back_color)
+    mod_hex = rgb_to_hex(module_color)
+    ff_hex = rgb_to_hex(finder_frame_color) if finder_frame_color else mod_hex
+    fc_hex = rgb_to_rgb_hex = rgb_to_hex(finder_center_color) if finder_center_color else ff_hex
+    del rgb_to_rgb_hex
+    logo_bg_hex = rgb_to_hex(logo_background_color) if logo_background_color else back_hex
+    head_hex = rgb_to_hex(top_heading_color) if top_heading_color else mod_hex
+    cap_hex = rgb_to_hex(bottom_caption_color) if bottom_caption_color else mod_hex
+
+    matrix = _build_qr_matrix(data, error_correction)
+    matrix_size = len(matrix)
+    total_cells = matrix_size + (border * 2)
+
+    box_u = 20
+    qr_draw_size = total_cells * box_u
+    scale_factor = qr_draw_size / 480.0
+    pad_u = max(0, round(canvas_padding_px * scale_factor))
+
+    logo_info, knockout_cells, bg_box = _compute_logo_layout(
+        logo_path, qr_draw_size, box_u, border, matrix_size, logo_ratio, logo_background_pad
+    )
+
+    top_text = top_heading.strip() if top_heading else ""
+    bot_text = bottom_caption.strip() if bottom_caption else ""
+
+    req_head_sz = max(12, round(top_heading_size * scale_factor))
+    req_cap_sz = max(12, round(bottom_caption_size * scale_factor))
+    max_text_w = max(120, qr_draw_size - (box_u * 2))
+
+    _, tb_h, fit_head_sz = (
+        _fit_text_font(top_text, req_head_sz, font_family, max_text_w)
+        if top_text
+        else (None, (0, 0, 0, 0), 0)
+    )
+    _, tb_c, fit_cap_sz = (
+        _fit_text_font(bot_text, req_cap_sz, font_family, max_text_w)
+        if bot_text
+        else (None, (0, 0, 0, 0), 0)
+    )
+
+    head_h = tb_h[3] - tb_h[1]
+    cap_h = tb_c[3] - tb_c[1]
+    text_gap = max(12, round(box_u * 0.7))
+    header_space = (head_h + text_gap) if top_text else 0
+    caption_space = (cap_h + text_gap) if bot_text else 0
+
+    total_w = qr_draw_size + (pad_u * 2)
+    total_h = qr_draw_size + (pad_u * 2) + header_space + caption_space
+
+    qr_x = pad_u
+    qr_y = pad_u + header_space
+
+    lines = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {total_w} {total_h}" role="img" aria-label="Código QR">',
+    ]
+
+    bg_rx = round(min(total_w, total_h) * (card_corner_radius / 100.0), 2) if card_corner_radius > 0 else 0
+    if bg_rx > 0:
+        lines.append(
+            f'<defs><clipPath id="qr-card-clip">'
+            f'<rect x="0" y="0" width="{total_w}" height="{total_h}" rx="{bg_rx}" ry="{bg_rx}"/>'
+            f"</clipPath></defs>"
+        )
+        lines.append('<g clip-path="url(#qr-card-clip)">')
+        lines.append(f'<rect x="0" y="0" width="{total_w}" height="{total_h}" fill="{back_hex}"/>')
+    else:
+        lines.append(f'<rect x="0" y="0" width="{total_w}" height="{total_h}" fill="{back_hex}"/>')
+
+    def has_body_cell(rr: int, cc: int) -> bool:
+        return (
+            0 <= rr < matrix_size
+            and 0 <= cc < matrix_size
+            and matrix[rr][cc]
+            and not is_finder_pattern(rr, cc, matrix_size)
+            and (rr, cc) not in knockout_cells
+        )
+
+    m_scale = max(0.5, min(1.0, module_scale))
+    m_pad = (1.0 - m_scale) * (box_u / 2.0)
+
+    # 1. Módulos del cuerpo
+    mod_paths = []
+    mod_elems = []
+
+    for r in range(matrix_size):
+        for c in range(matrix_size):
+            if not has_body_cell(r, c):
+                continue
+
+            x = qr_x + (c + border) * box_u
+            y = qr_y + (r + border) * box_u
+            mx0 = x + m_pad
+            my0 = y + m_pad
+            mw = max(2.0, box_u - (2.0 * m_pad))
+
+            has_left = has_body_cell(r, c - 1)
+            has_right = has_body_cell(r, c + 1)
+            has_top = has_body_cell(r - 1, c)
+            has_bottom = has_body_cell(r + 1, c)
+
+            if module_shape in ["dots", "circle"]:
+                rad = (mw / 2.0) * 0.80
+                mod_elems.append(f'<circle cx="{mx0 + mw / 2:.2f}" cy="{my0 + mw / 2:.2f}" r="{rad:.2f}"/>')
+            elif module_shape == "pebble":
+                rad = (mw / 2.0) * 0.84
+                mod_elems.append(f'<circle cx="{mx0 + mw / 2:.2f}" cy="{my0 + mw / 2:.2f}" r="{rad:.2f}"/>')
+            elif module_shape == "organic":
+                rad = mw * 0.36
+                mod_elems.append(f'<rect x="{mx0:.2f}" y="{my0:.2f}" width="{mw:.2f}" height="{mw:.2f}" rx="{rad:.2f}"/>')
+            elif module_shape in ["leaf", "teardrop"]:
+                mod_paths.append(_svg_rounded_rect_path(mx0, my0, mw, mw, mw * 0.42, False, True, True, True))
+            elif module_shape == "soft_rounded":
+                rad = mw * 0.28
+                mod_elems.append(f'<rect x="{mx0:.2f}" y="{my0:.2f}" width="{mw:.2f}" height="{mw:.2f}" rx="{rad:.2f}"/>')
+            elif module_shape == "gapped_square":
+                gap = mw * 0.12
+                gw = max(1.0, mw - (2.0 * gap))
+                mod_elems.append(f'<rect x="{mx0 + gap:.2f}" y="{my0 + gap:.2f}" width="{gw:.2f}" height="{gw:.2f}"/>')
+            elif module_shape == "diamond":
+                cx, cy = x + box_u / 2.0, y + box_u / 2.0
+                hw = mw / 2.15
+                pts = f"{cx:.2f},{cy - hw:.2f} {cx + hw:.2f},{cy:.2f} {cx:.2f},{cy + hw:.2f} {cx - hw:.2f},{cy:.2f}"
+                mod_elems.append(f'<polygon points="{pts}"/>')
+            elif module_shape == "star":
+                cx, cy = x + box_u / 2.0, y + box_u / 2.0
+                hw = mw / 2.0
+                qw = mw / 4.2
+                pts = (
+                    f"{cx:.2f},{cy - hw:.2f} {cx + qw:.2f},{cy - qw:.2f} "
+                    f"{cx + hw:.2f},{cy:.2f} {cx + qw:.2f},{cy + qw:.2f} "
+                    f"{cx:.2f},{cy + hw:.2f} {cx - qw:.2f},{cy + qw:.2f} "
+                    f"{cx - hw:.2f},{cy:.2f} {cx - qw:.2f},{cy - qw:.2f}"
+                )
+                mod_elems.append(f'<polygon points="{pts}"/>')
+            elif module_shape == "heart":
+                mod_paths.append(_svg_heart_path(x + box_u / 2.0, y + box_u / 2.0, mw))
+            elif module_shape == "cross":
+                cx, cy = x + box_u / 2.0, y + box_u / 2.0
+                w3 = mw / 3.0
+                mod_elems.append(f'<rect x="{cx - w3 / 2:.2f}" y="{cy - mw / 2:.2f}" width="{w3:.2f}" height="{mw:.2f}"/>')
+                mod_elems.append(f'<rect x="{cx - mw / 2:.2f}" y="{cy - w3 / 2:.2f}" width="{mw:.2f}" height="{w3:.2f}"/>')
+            elif module_shape == "rounded":
+                tl = (not has_top) and (not has_left)
+                tr = (not has_top) and (not has_right)
+                br = (not has_bottom) and (not has_right)
+                bl = (not has_bottom) and (not has_left)
+                mod_paths.append(_svg_rounded_rect_path(x, y, box_u, box_u, box_u * 0.48, tl, tr, br, bl))
+            elif module_shape == "horizontal_bars":
+                hx0 = x if has_left else (x + box_u * 0.10)
+                hx1 = (x + box_u) if has_right else (x + box_u * 0.90)
+                hy0 = y + box_u * 0.15
+                bh = box_u * 0.70
+                mod_elems.append(f'<rect x="{hx0:.2f}" y="{hy0:.2f}" width="{hx1 - hx0:.2f}" height="{bh:.2f}"/>')
+            elif module_shape == "vertical_bars":
+                vx0 = x + box_u * 0.15
+                bw = box_u * 0.70
+                vy0 = y if has_top else (y + box_u * 0.10)
+                vy1 = (y + box_u) if has_bottom else (y + box_u * 0.90)
+                mod_elems.append(f'<rect x="{vx0:.2f}" y="{vy0:.2f}" width="{bw:.2f}" height="{vy1 - vy0:.2f}"/>')
+            else:
+                mod_paths.append(f"M{mx0:.2f},{my0:.2f}h{mw:.2f}v{mw:.2f}h-{mw:.2f}Z")
+
+    if mod_paths or mod_elems:
+        lines.append(f'<g fill="{mod_hex}">')
+        if mod_paths:
+            lines.append(f'<path d="{"".join(mod_paths)}"/>')
+        lines.extend(mod_elems)
+        lines.append("</g>")
+
+    # 2. Finder Patterns (anillos evenodd concéntricos + centros)
+    finder_positions = [(0, 0), (0, matrix_size - 7), (matrix_size - 7, 0)]
+    frame_paths = []
+    center_elems = []
+
+    for r_off, c_off in finder_positions:
+        fx = qr_x + (c_off + border) * box_u
+        fy = qr_y + (r_off + border) * box_u
+        fw = 7 * box_u
+        ix = fx + box_u
+        iy = fy + box_u
+        iw = 5 * box_u
+
+        if finder_frame_shape == "circle":
+            ocx, ocy = fx + fw / 2.0, fy + fw / 2.0
+            orad = fw / 2.0
+            irad = iw / 2.0
+            frame_paths.append(
+                f"M{ocx - orad:.2f},{ocy:.2f}A{orad:.2f},{orad:.2f} 0 1 0 {ocx + orad:.2f},{ocy:.2f}"
+                f"A{orad:.2f},{orad:.2f} 0 1 0 {ocx - orad:.2f},{ocy:.2f}Z"
+                f"M{ocx - irad:.2f},{ocy:.2f}A{irad:.2f},{irad:.2f} 0 1 0 {ocx + irad:.2f},{ocy:.2f}"
+                f"A{irad:.2f},{irad:.2f} 0 1 0 {ocx - irad:.2f},{ocy:.2f}Z"
+            )
+        elif finder_frame_shape in ["soft_square", "rounded"]:
+            outer_r = box_u * 1.85
+            inner_r = max(0.0, outer_r - box_u)
+            frame_paths.append(
+                _svg_rounded_rect_path(fx, fy, fw, fw, outer_r, True, True, True, True)
+                + _svg_rounded_rect_path(ix, iy, iw, iw, inner_r, True, True, True, True)
+            )
+        elif finder_frame_shape == "leaf":
+            outer_r = box_u * 2.2
+            inner_r = max(0.0, outer_r - box_u)
+            frame_paths.append(
+                _svg_rounded_rect_path(fx, fy, fw, fw, outer_r, False, True, True, True)
+                + _svg_rounded_rect_path(ix, iy, iw, iw, inner_r, False, True, True, True)
+            )
+        elif finder_frame_shape == "diamond":
+            ocx, ocy = fx + fw / 2.0, fy + fw / 2.0
+            frame_paths.append(
+                f"M{ocx:.2f},{fy:.2f}L{fx + fw:.2f},{ocy:.2f}L{ocx:.2f},{fy + fw:.2f}L{fx:.2f},{ocy:.2f}Z"
+                f"M{ocx:.2f},{iy:.2f}L{ix + iw:.2f},{ocy:.2f}L{ocx:.2f},{iy + iw:.2f}L{ix:.2f},{ocy:.2f}Z"
+            )
+        elif finder_frame_shape == "shield":
+            outer_r = box_u * 2.0
+            inner_r = max(0.0, outer_r - box_u)
+            frame_paths.append(
+                _svg_rounded_rect_path(fx, fy, fw, fw, outer_r, True, True, False, False)
+                + _svg_rounded_rect_path(ix, iy, iw, iw, inner_r, True, True, False, False)
+            )
+        else:
+            frame_paths.append(
+                _svg_rounded_rect_path(fx, fy, fw, fw, 0, False, False, False, False)
+                + _svg_rounded_rect_path(ix, iy, iw, iw, 0, False, False, False, False)
+            )
+
+        cx = fx + 2 * box_u
+        cy = fy + 2 * box_u
+        cw = 3 * box_u
+        mcx, mcy = cx + cw / 2.0, cy + cw / 2.0
+
+        if finder_center_shape == "circle":
+            center_elems.append(f'<circle cx="{mcx:.2f}" cy="{mcy:.2f}" r="{cw / 2.0:.2f}"/>')
+        elif finder_center_shape in ["soft_square", "rounded"]:
+            cr = box_u * 0.72
+            center_elems.append(f'<rect x="{cx:.2f}" y="{cy:.2f}" width="{cw:.2f}" height="{cw:.2f}" rx="{cr:.2f}"/>')
+        elif finder_center_shape == "diamond":
+            pts = f"{mcx:.2f},{cy:.2f} {cx + cw:.2f},{mcy:.2f} {mcx:.2f},{cy + cw:.2f} {cx:.2f},{mcy:.2f}"
+            center_elems.append(f'<polygon points="{pts}"/>')
+        elif finder_center_shape == "leaf":
+            d_leaf = _svg_rounded_rect_path(cx, cy, cw, cw, box_u * 0.9, False, True, True, True)
+            center_elems.append(f'<path d="{d_leaf}"/>')
+        elif finder_center_shape == "star":
+            qw = cw / 4.2
+            pts = (
+                f"{mcx:.2f},{cy:.2f} {mcx + qw:.2f},{mcy - qw:.2f} "
+                f"{cx + cw:.2f},{mcy:.2f} {mcx + qw:.2f},{mcy + qw:.2f} "
+                f"{mcx:.2f},{cy + cw:.2f} {mcx - qw:.2f},{mcy + qw:.2f} "
+                f"{cx:.2f},{mcy:.2f} {mcx - qw:.2f},{mcy - qw:.2f}"
+            )
+            center_elems.append(f'<polygon points="{pts}"/>')
+        elif finder_center_shape == "heart":
+            center_elems.append(f'<path d="{_svg_heart_path(mcx, mcy, cw)}"/>')
+        else:
+            center_elems.append(f'<rect x="{cx:.2f}" y="{cy:.2f}" width="{cw:.2f}" height="{cw:.2f}"/>')
+
+    lines.append(f'<path d="{"".join(frame_paths)}" fill="{ff_hex}" fill-rule="evenodd"/>')
+    lines.append(f'<g fill="{fc_hex}">')
+    lines.extend(center_elems)
+    lines.append("</g>")
+
+    # 3. Logo Central embebido en vector
+    if logo_info is not None:
+        logo, pos_x, pos_y = logo_info
+        if logo_background_pad and bg_box is not None:
+            bx0, by0, bw, bh = bg_box
+            bg_r = round(min(bw, bh) * 0.22, 2)
+            lines.append(
+                f'<rect x="{qr_x + bx0}" y="{qr_y + by0}" width="{bw}" height="{bh}" rx="{bg_r}" fill="{logo_bg_hex}"/>'
+            )
+        buf = BytesIO()
+        logo.save(buf, format="PNG")
+        b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+        lw, lh = logo.size
+        lines.append(
+            f'<image x="{qr_x + pos_x}" y="{qr_y + pos_y}" width="{lw}" height="{lh}" '
+            f'href="data:image/png;base64,{b64}" preserveAspectRatio="xMidYMid meet"/>'
+        )
+
+    # 4. Textos superior e inferior
+    svg_font = html.escape(SVG_FONT_STACK_MAP.get(font_family, SVG_FONT_STACK_MAP["Sans-Serif"]))
+    if top_text:
+        ty = pad_u + (head_h / 2.0)
+        lines.append(
+            f'<text x="{total_w / 2.0:.2f}" y="{ty:.2f}" text-anchor="middle" dominant-baseline="central" '
+            f'font-family="{svg_font}" font-size="{fit_head_sz}" font-weight="700" fill="{head_hex}">'
+            f"{html.escape(top_text)}</text>"
+        )
+    if bot_text:
+        ty = qr_y + qr_draw_size + (text_gap / 2.0) + (cap_h / 2.0)
+        lines.append(
+            f'<text x="{total_w / 2.0:.2f}" y="{ty:.2f}" text-anchor="middle" dominant-baseline="central" '
+            f'font-family="{svg_font}" font-size="{fit_cap_sz}" font-weight="700" fill="{cap_hex}">'
+            f"{html.escape(bot_text)}</text>"
+        )
+
+    if bg_rx > 0:
+        lines.append("</g>")
+    lines.append("</svg>")
+    return "\n".join(lines)
+
+
+def save_qr_as_svg(
+    data: str,
+    save_path: str,
+    back_color="#ffffff",
+    module_color="#111827",
+    error_correction: str = "H",
+    **style_kwargs,
+) -> bool:
+    """Exporta el código QR en formato vectorial SVG completo respetando todo el diseño."""
+    if not data or not str(data).strip():
+        return False
+    try:
+        style_kwargs.pop("target_resolution", None)
+        svg_xml = generate_qr_svg(
+            data=data,
+            back_color=back_color,
+            module_color=module_color,
+            error_correction=error_correction,
+            **style_kwargs,
+        )
+        with open(save_path, "w", encoding="utf-8") as fh:
+            fh.write(svg_xml)
+        return True
+    except Exception as exc:
+        print(f"Error guardando SVG: {exc}")
+        return False
+
+
 def copy_image_to_clipboard(pil_img: Image.Image) -> bool:
-    """Copia la imagen PIL directamente al portapapeles de Windows / MacOS"""
+    """Copia la imagen PIL en PNG sin compresión con pérdida al portapapeles de macOS o Windows."""
     try:
         if sys.platform == "darwin":
-            import tempfile
-            import os
-            
-            # Crear un archivo temporal PNG
             fd, tmp_path = tempfile.mkstemp(suffix=".png")
             try:
                 os.close(fd)
                 pil_img.save(tmp_path, format="PNG")
-                
-                # Ejecutar osascript para copiar la imagen al portapapeles como PNGf
-                cmd = f'set the clipboard to (read (POSIX file "{tmp_path}") as «class PNGf»)'
-                subprocess.run(["osascript", "-e", cmd], check=True)
+                script = (
+                    "on run argv\n"
+                    "set imgFile to POSIX file (item 1 of argv)\n"
+                    "set the clipboard to (read imgFile as «class PNGf»)\n"
+                    "end run"
+                )
+                subprocess.run(["osascript", "-e", script, tmp_path], check=True)
                 return True
-            except Exception as e:
-                print(f"Error copiando al portapapeles en macOS: {e}")
+            except Exception as exc:
+                print(f"Error copiando al portapapeles en macOS: {exc}")
                 return False
             finally:
                 if os.path.exists(tmp_path):
                     os.remove(tmp_path)
-                    
+
         elif sys.platform == "win32":
             output = BytesIO()
-            pil_img.convert("RGB").save(output, "BMP")
+            flatten_rgba_to_rgb(pil_img).save(output, "BMP")
             data = output.getvalue()[14:]
             output.close()
-            
-            import ctypes
+
             from ctypes import c_size_t, memmove, windll
-            from ctypes.wintypes import HANDLE, HWND, LPVOID, UINT, BOOL
-            
-            # Constantes de Windows API
-            GHND = 0x0042
-            GMEM_SHARE = 0x2000
-            CF_DIB = 8
-            
-            # Declaración de APIs
-            GlobalAlloc = windll.kernel32.GlobalAlloc
-            GlobalAlloc.restype = HANDLE
-            GlobalAlloc.argtypes = [UINT, c_size_t]
-            
-            GlobalLock = windll.kernel32.GlobalLock
-            GlobalLock.restype = LPVOID
-            GlobalLock.argtypes = [HANDLE]
-            
-            GlobalUnlock = windll.kernel32.GlobalUnlock
-            GlobalUnlock.restype = BOOL
-            GlobalUnlock.argtypes = [HANDLE]
-            
-            OpenClipboard = windll.user32.OpenClipboard
-            OpenClipboard.restype = BOOL
-            OpenClipboard.argtypes = [HWND]
-            
-            EmptyClipboard = windll.user32.EmptyClipboard
-            EmptyClipboard.restype = BOOL
-            EmptyClipboard.argtypes = []
-            
-            SetClipboardData = windll.user32.SetClipboardData
-            SetClipboardData.restype = HANDLE
-            SetClipboardData.argtypes = [UINT, HANDLE]
-            
-            CloseClipboard = windll.user32.CloseClipboard
-            CloseClipboard.restype = BOOL
-            CloseClipboard.argtypes = []
-            
-            hData = GlobalAlloc(GHND | GMEM_SHARE, len(data))
-            if not hData:
+            from ctypes.wintypes import BOOL, HANDLE, HWND, LPVOID, UINT
+
+            ghnd = 0x0042
+            gmem_share = 0x2000
+            cf_dib = 8
+
+            global_alloc = windll.kernel32.GlobalAlloc
+            global_alloc.restype = HANDLE
+            global_alloc.argtypes = [UINT, c_size_t]
+
+            global_lock = windll.kernel32.GlobalLock
+            global_lock.restype = LPVOID
+            global_lock.argtypes = [HANDLE]
+
+            global_unlock = windll.kernel32.GlobalUnlock
+            global_unlock.restype = BOOL
+            global_unlock.argtypes = [HANDLE]
+
+            open_clipboard = windll.user32.OpenClipboard
+            open_clipboard.restype = BOOL
+            open_clipboard.argtypes = [HWND]
+
+            empty_clipboard = windll.user32.EmptyClipboard
+            empty_clipboard.restype = BOOL
+            empty_clipboard.argtypes = []
+
+            set_clipboard_data = windll.user32.SetClipboardData
+            set_clipboard_data.restype = HANDLE
+            set_clipboard_data.argtypes = [UINT, HANDLE]
+
+            close_clipboard = windll.user32.CloseClipboard
+            close_clipboard.restype = BOOL
+            close_clipboard.argtypes = []
+
+            h_data = global_alloc(ghnd | gmem_share, len(data))
+            if not h_data:
                 return False
-                
-            pData = GlobalLock(hData)
-            if not pData:
+
+            p_data = global_lock(h_data)
+            if not p_data:
                 return False
-                
-            memmove(pData, data, len(data))
-            GlobalUnlock(hData)
-            
-            if OpenClipboard(None):
+
+            memmove(p_data, data, len(data))
+            global_unlock(h_data)
+
+            if open_clipboard(None):
                 try:
-                    EmptyClipboard()
-                    SetClipboardData(CF_DIB, hData)
+                    empty_clipboard()
+                    set_clipboard_data(cf_dib, h_data)
                 finally:
-                    CloseClipboard()
+                    close_clipboard()
                 return True
             return False
-    except Exception as e:
-        print(f"Error copiando al portapapeles: {e}")
+    except Exception as exc:
+        print(f"Error copiando al portapapeles: {exc}")
     return False
-
-
-def save_qr_as_svg(data: str, save_path: str, back_color: tuple, module_color: tuple) -> bool:
-    """Exporta el código QR en formato vectorial SVG verdadero"""
-    try:
-        import qrcode.image.svg
-        factory = qrcode.image.svg.SvgPathImage
-        qr = qrcode.QRCode(image_factory=factory, error_correction=ERROR_CORRECT_H)
-        qr.add_data(data)
-        qr.make(fit=True)
-        img = qr.make_image(fill_color=module_color, back_color=back_color)
-        img.save(save_path)
-        return True
-    except Exception as e:
-        print(f"Error guardando SVG: {e}")
-        return False

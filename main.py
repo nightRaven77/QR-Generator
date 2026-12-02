@@ -1,20 +1,25 @@
+"""Interfaz gráfica principal de NightRaven · QR Studio."""
+
+import csv
 import os
 import sys
-import json
 import tkinter as tk
-from tkinter import filedialog, colorchooser, messagebox
-from io import BytesIO
-from PIL import Image, ImageTk
+from tkinter import colorchooser, filedialog
 
 import customtkinter
+from PIL import Image, ImageTk
+
+import icons
 import payloads
 import qrDinamico
+import theme
 
-# Configuración de tema CustomTkinter
+# Modo oscuro Obsidian por defecto (conmutador a modo claro disponible en UI)
 customtkinter.set_appearance_mode("Dark")
 customtkinter.set_default_color_theme("blue")
 
-def get_asset_path(relative_path):
+
+def get_asset_path(relative_path: str) -> str:
     """Obtiene la ruta absoluta del recurso, compatible con PyInstaller y entorno local."""
     try:
         base_path = sys._MEIPASS
@@ -22,873 +27,2291 @@ def get_asset_path(relative_path):
         base_path = os.path.abspath(".")
     return os.path.join(base_path, relative_path)
 
-# Paletas de Presets de diseño rápido
-PRESET_THEMES = {
-    "Classic": {
-        "module": "#09090b",
-        "back": "#ffffff",
-        "fframe": "#09090b",
-        "fcenter": "#09090b",
-        "mshape": "square",
-        "ffshape": "square",
-        "fcshape": "square"
+
+PAYLOAD_CATALOG = [
+    ("URL", "URL", "url"),
+    ("WhatsApp", "WhatsApp", "whatsapp"),
+    ("Wi-Fi", "Wi-Fi", "wifi"),
+    ("vCard", "vCard", "vcard"),
+    ("Correo", "Email", "email"),
+    ("SMS", "SMS", "sms"),
+    ("Teléfono", "Phone", "phone"),
+    ("Ubicación", "Geo", "geo"),
+    ("Texto", "Text", "text"),
+    ("Evento", "Calendar", "calendar"),
+    ("Bitcoin", "Bitcoin", "bitcoin"),
+    ("Masivo", "Bulk", "bulk"),
+]
+
+SAMPLE_DATA = {
+    "URL": {"url": "https://ejemplo.com"},
+    "WhatsApp": {"phone": "+5215512345678", "message": "Hola, quisiera más información."},
+    "Wi-Fi": {"ssid": "Red_Oficina", "password": "ClaveSegura2026", "sec": "WPA / WPA2", "hidden": False},
+    "vCard": {
+        "first_name": "Ana",
+        "last_name": "López",
+        "org": "Estudio Ejemplo",
+        "phone": "+5215512345678",
+        "email": "contacto@ejemplo.com",
+        "url": "https://ejemplo.com",
     },
-    "Rounded": {
-        "module": "#18181b",
-        "back": "#ffffff",
-        "fframe": "#18181b",
-        "fcenter": "#18181b",
-        "mshape": "rounded",
-        "ffshape": "rounded",
-        "fcshape": "circle"
+    "Email": {
+        "to": "contacto@ejemplo.com",
+        "subject": "Solicitud de información",
+        "body": "Hola, me gustaría recibir detalles del proyecto.",
     },
-    "Dot Matrix": {
-        "module": "#09090b",
-        "back": "#ffffff",
-        "fframe": "#09090b",
-        "fcenter": "#09090b",
-        "mshape": "dots",
-        "ffshape": "circle",
-        "fcshape": "circle"
+    "SMS": {"phone": "+5215512345678", "message": "Hola, confirmo mi asistencia."},
+    "Phone": {"phone": "+5215512345678"},
+    "Geo": {"lat": "19.432608", "lng": "-99.133209"},
+    "Text": {"text": "Código QR generado con NightRaven QR Studio."},
+    "Calendar": {
+        "title": "Revisión de Proyecto",
+        "location": "Sala Principal",
+        "start": "2026-11-15T10:00",
+        "end": "2026-11-15T11:00",
     },
-    "Neon": {
-        "module": "#67e8f9",
-        "back": "#083344",
-        "fframe": "#22d3ee",
-        "fcenter": "#67e8f9",
-        "mshape": "rounded",
-        "ffshape": "rounded",
-        "fcshape": "circle"
+    "Bitcoin": {
+        "address": "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa",
+        "amount": "0.005",
+        "label": "Donación",
     },
-    "Midnight": {
-        "module": "#e0e7ff",
-        "back": "#172554",
-        "fframe": "#818cf8",
-        "fcenter": "#e0e7ff",
-        "mshape": "organic",
-        "ffshape": "rounded",
-        "fcshape": "circle"
+    "Bulk": {
+        "bulk_text": "https://ejemplo.com/item-1\nhttps://ejemplo.com/item-2\nhttps://ejemplo.com/item-3"
     },
-    "Forest": {
-        "module": "#166534",
-        "back": "#f0fdf4",
-        "fframe": "#15803d",
-        "fcenter": "#166534",
-        "mshape": "dots",
-        "ffshape": "circle",
-        "fcshape": "circle"
-    },
-    "Sunset": {
-        "module": "#c2410c",
-        "back": "#fff7ed",
-        "fframe": "#ea580c",
-        "fcenter": "#c2410c",
-        "mshape": "diamond",
-        "ffshape": "rounded",
-        "fcshape": "square"
-    }
 }
 
+BRAND_LABELS = {
+    "whatsapp": "WhatsApp",
+    "instagram": "Instagram",
+    "facebook": "Facebook",
+    "wifi": "Wi-Fi",
+    "mail": "Correo",
+    "phone": "Teléfono",
+    "link": "Enlace",
+}
+
+
 class QRStudioApp(customtkinter.CTk):
+    """Aplicación de escritorio NightRaven · QR Studio."""
+
     def __init__(self):
         super().__init__()
 
-        self.title("QR Studio Pro - Generador de Códigos QR Avanzado")
-        self.geometry("1120x760")
+        self.appearance_mode = "Dark"
+        self.fonts = theme.FontResolver()
+        self.icons = icons.IconLibrary()
+
+        self.title("NightRaven · QR Studio")
+        self.geometry("1180x780")
         self.minsize(980, 680)
+        self.configure(fg_color=theme.BG_APP)
 
-        # Icono de aplicación
-        try:
-            icon_p = get_asset_path("media/favicon.ico")
-            if os.path.exists(icon_p):
-                self.iconbitmap(icon_p)
-        except Exception:
-            pass
+        self._load_app_icon()
 
-        # Variables de estado
+        # Estado de contenido y diseño (preset inicial: NightRaven)
+        initial = theme.PRESET_THEMES["NightRaven"]
         self.current_payload_type = "URL"
-        self.module_color = "#09090b"
-        self.back_color = "#ffffff"
-        self.finder_frame_color = "#09090b"
-        self.finder_center_color = "#09090b"
+        self.active_preset_name = "NightRaven"
+        self.active_studio_tab = "Estilo"
 
-        self.module_shape = tk.StringVar(value="square")
-        self.finder_frame_shape = tk.StringVar(value="square")
-        self.finder_center_shape = tk.StringVar(value="square")
-        self.error_correction = tk.StringVar(value="H")
+        self.module_color = initial["module"]
+        self.back_color = initial["back"]
+        self.finder_frame_color = initial["fframe"]
+        self.finder_center_color = initial["fcenter"]
+        self.logo_background_color = theme.PAPER
+
+        self.module_shape_label = tk.StringVar(value=theme.MODULE_SHAPE_REVERSE[initial["mshape"]])
+        self.finder_frame_label = tk.StringVar(value=theme.FINDER_FRAME_REVERSE[initial["ffshape"]])
+        self.finder_center_label = tk.StringVar(value=theme.FINDER_CENTER_REVERSE[initial["fcshape"]])
+        self.error_correction_label = tk.StringVar(value="H · 30%")
         self.logo_ratio = tk.DoubleVar(value=0.22)
         self.export_format = tk.StringVar(value="PNG")
 
-        # Nuevas variables avanzadas
         self.logo_background_pad = tk.BooleanVar(value=True)
-        self.logo_background_color = "#ffffff"
         self.module_scale = tk.DoubleVar(value=1.0)
-        self.card_corner_radius = tk.DoubleVar(value=1.0)
+        self.card_corner_radius = tk.DoubleVar(value=0.0)
         self.target_resolution = tk.StringVar(value="1200px")
         self.canvas_padding_px = tk.IntVar(value=40)
 
         self.use_top_heading = tk.BooleanVar(value=False)
-        self.top_heading_text = tk.StringVar(value="My QR Code")
-        self.top_heading_color = "#4338ca"
-        self.top_heading_size = tk.IntVar(value=25)
+        self.top_heading_text = tk.StringVar(value="Escanea aquí")
+        self.top_heading_color = theme.OBSIDIAN
+        self.top_heading_size = tk.IntVar(value=24)
 
         self.use_bottom_caption = tk.BooleanVar(value=False)
-        self.bottom_caption_text = tk.StringVar(value="Scan me")
-        self.bottom_caption_color = "#4338ca"
-        self.bottom_caption_size = tk.IntVar(value=25)
-        self.font_family = tk.StringVar(value="Sans-Serif")
+        self.bottom_caption_text = tk.StringVar(value="NightRaven · QR Studio")
+        self.bottom_caption_color = theme.AZURE
+        self.bottom_caption_size = tk.IntVar(value=20)
+        self.qr_font_label = tk.StringVar(value="Inter / Sans-Serif")
 
         self.logo_path = None
         self.current_qr_img = None
-        self.history_records = []
+        self.form_entries = {}
+        self.form_sec = None
+        self.wifi_hidden_var = tk.BooleanVar(value=False)
+        self._wifi_pw_visible = False
 
-        # Construir Interfaz
+        self._render_after_id = None
+        self._toast_after_id = None
+        self._brand_mark_image = None
+        self._app_icon_photo = None
+        self._qr_ctk_image = None
+        self._nightraven_logo_active = False
+
         self._setup_layout()
+        self._build_topbar()
         self._build_sidebar()
         self._build_preview_panel()
+        self._bind_shortcuts()
+
         self._switch_payload_tab("URL")
+        self._switch_studio_tab("Estilo")
+        self._refresh_contextual_states()
         self._render_qr_preview()
 
+    # -----------------------------------------------------------------
+    # INICIALIZACIÓN DE ICONOS Y ESTRUCTURA
+    # -----------------------------------------------------------------
+    def _load_app_icon(self):
+        try:
+            ico_path = get_asset_path("media/favicon.ico")
+            if sys.platform == "win32" and os.path.exists(ico_path):
+                self.iconbitmap(ico_path)
+            app_icon_path = get_asset_path("media/app-icon.png")
+            if not os.path.exists(app_icon_path):
+                app_icon_path = get_asset_path("media/brand/renders/nightraven-mark-dark.png")
+            if os.path.exists(app_icon_path):
+                pil_ico = Image.open(app_icon_path).convert("RGBA")
+                self._app_icon_photo = ImageTk.PhotoImage(pil_ico)
+                self.wm_iconphoto(True, self._app_icon_photo)
+        except Exception:
+            pass
+
+    def _load_brand_mark_ctk(self) -> customtkinter.CTkImage | None:
+        dark_path = get_asset_path("media/brand/renders/nightraven-mark-dark.png")
+        light_path = get_asset_path("media/brand/renders/nightraven-mark-light.png")
+        if not (os.path.exists(dark_path) and os.path.exists(light_path)):
+            return None
+        try:
+            dark_im = Image.open(dark_path).convert("RGBA")
+            light_im = Image.open(light_path).convert("RGBA")
+            self._brand_mark_image = customtkinter.CTkImage(
+                light_image=light_im,
+                dark_image=dark_im,
+                size=(36, 36),
+            )
+            return self._brand_mark_image
+        except Exception:
+            return None
+
     def _setup_layout(self):
-        self.grid_columnconfigure(0, weight=6)
-        self.grid_columnconfigure(1, weight=4)
-        self.grid_rowconfigure(0, weight=1)
+        self.grid_columnconfigure(0, weight=6, minsize=540)
+        self.grid_columnconfigure(1, weight=4, minsize=380)
+        self.grid_rowconfigure(0, weight=0)
+        self.grid_rowconfigure(1, weight=1)
 
+    def _bind_shortcuts(self):
+        mod = "Command" if sys.platform == "darwin" else "Control"
+        self.bind_all(f"<{mod}-s>", lambda _e: self._save_qr_action())
+        self.bind_all(f"<{mod}-Shift-C>", lambda _e: self._copy_to_clipboard_action())
+        self.bind_all(f"<{mod}-Shift-c>", lambda _e: self._copy_to_clipboard_action())
+
+    # -----------------------------------------------------------------
+    # TOPBAR DE MARCA Y CONMUTADOR CLARO / OSCURO
+    # -----------------------------------------------------------------
+    def _build_topbar(self):
+        topbar = customtkinter.CTkFrame(
+            self,
+            fg_color=theme.BG_PANEL,
+            corner_radius=theme.RADIUS_PANEL,
+            border_width=1,
+            border_color=theme.BORDER_SUBTLE,
+        )
+        topbar.grid(row=0, column=0, columnspan=2, sticky="ew", padx=16, pady=(14, 8))
+        topbar.grid_columnconfigure(1, weight=1)
+
+        # Contenedor del mark con área libre >= 10%
+        mark_ctk = self._load_brand_mark_ctk()
+        mark_box = customtkinter.CTkFrame(topbar, fg_color="transparent")
+        mark_box.grid(row=0, column=0, padx=(14, 10), pady=8)
+
+        if mark_ctk:
+            mark_lbl = customtkinter.CTkLabel(mark_box, text="", image=mark_ctk)
+            mark_lbl.pack(padx=4, pady=4)
+
+        brand_text = customtkinter.CTkFrame(topbar, fg_color="transparent")
+        brand_text.grid(row=0, column=1, sticky="w", pady=8)
+
+        title_lbl = customtkinter.CTkLabel(
+            brand_text,
+            text="NightRaven · QR Studio",
+            font=self.fonts.font("title"),
+            text_color=theme.TEXT_PRIMARY,
+        )
+        title_lbl.pack(anchor="w")
+
+        sub_lbl = customtkinter.CTkLabel(
+            brand_text,
+            text="Generador profesional de códigos QR · Validación de contraste WCAG",
+            font=self.fonts.font("caption"),
+            text_color=theme.TEXT_SECONDARY,
+        )
+        sub_lbl.pack(anchor="w")
+
+        actions_box = customtkinter.CTkFrame(topbar, fg_color="transparent")
+        actions_box.grid(row=0, column=2, padx=(8, 14), pady=8)
+
+        self.reset_design_btn = customtkinter.CTkButton(
+            actions_box,
+            text="Restablecer diseño",
+            image=self.icons.get("reset", "surface", 15),
+            compound="left",
+            font=self.fonts.font("label"),
+            height=theme.CONTROL_HEIGHT,
+            corner_radius=theme.RADIUS_CONTROL,
+            fg_color=theme.BG_CONTROL,
+            hover_color=theme.BG_CONTROL_HOVER,
+            text_color=theme.TEXT_PRIMARY,
+            command=self._reset_design_action,
+        )
+        self.reset_design_btn.pack(side="left", padx=(0, 8))
+
+        self.theme_toggle_btn = customtkinter.CTkButton(
+            actions_box,
+            text="Tema claro",
+            image=self.icons.get("sun", "surface", 15),
+            compound="left",
+            font=self.fonts.font("label"),
+            height=theme.CONTROL_HEIGHT,
+            corner_radius=theme.RADIUS_CONTROL,
+            fg_color=theme.BG_CONTROL,
+            hover_color=theme.BG_CONTROL_HOVER,
+            text_color=theme.TEXT_PRIMARY,
+            command=self._toggle_appearance_mode,
+        )
+        self.theme_toggle_btn.pack(side="left")
+
+    def _toggle_appearance_mode(self):
+        if self.appearance_mode == "Dark":
+            self.appearance_mode = "Light"
+            customtkinter.set_appearance_mode("Light")
+            self.theme_toggle_btn.configure(
+                text="Tema oscuro",
+                image=self.icons.get("moon", "surface", 15),
+            )
+            self._show_toast("Tema claro activado", level="info")
+        else:
+            self.appearance_mode = "Dark"
+            customtkinter.set_appearance_mode("Dark")
+            self.theme_toggle_btn.configure(
+                text="Tema claro",
+                image=self.icons.get("sun", "surface", 15),
+            )
+            self._show_toast("Tema oscuro Obsidian activado", level="info")
+
+    # -----------------------------------------------------------------
+    # PANEL IZQUIERDO: 01 CONTENIDO + 02 ESTUDIO DE DISEÑO
+    # -----------------------------------------------------------------
     def _build_sidebar(self):
-        """Construye el panel izquierdo con los controles y studio"""
         self.sidebar_scroll = customtkinter.CTkScrollableFrame(
-            self, corner_radius=12, fg_color="#16191e"
+            self,
+            corner_radius=theme.RADIUS_PANEL,
+            fg_color=theme.BG_PANEL,
+            border_width=1,
+            border_color=theme.BORDER_SUBTLE,
         )
-        self.sidebar_scroll.grid(row=0, column=0, sticky="nsew", padx=(16, 8), pady=16)
+        self.sidebar_scroll.grid(row=1, column=0, sticky="nsew", padx=(16, 8), pady=(0, 14))
 
-        # Encabezado
-        header_frame = customtkinter.CTkFrame(self.sidebar_scroll, fg_color="transparent")
-        header_frame.pack(fill="x", padx=12, pady=(12, 16))
+        # --- SECCIÓN 01: CONTENIDO ---
+        sec1_hdr = customtkinter.CTkFrame(self.sidebar_scroll, fg_color="transparent")
+        sec1_hdr.pack(fill="x", padx=12, pady=(12, 8))
 
-        eyebrow = customtkinter.CTkLabel(
-            header_frame, text="PRO STUDIO UTILITY", font=("Geist", 11, "bold"), text_color="#00f0ff"
+        sec1_badge = customtkinter.CTkLabel(
+            sec1_hdr,
+            text="01",
+            font=self.fonts.font("mono_bold"),
+            text_color=theme.TEXT_ACCENT,
         )
-        eyebrow.pack(anchor="w")
+        sec1_badge.pack(side="left", padx=(0, 6))
 
-        title = customtkinter.CTkLabel(
-            header_frame, text="Generador de Códigos QR", font=("Hanken Grotesk", 24, "bold"), text_color="#e2e2e8"
+        sec1_title = customtkinter.CTkLabel(
+            sec1_hdr,
+            text="TIPO DE CONTENIDO",
+            font=self.fonts.font("section"),
+            text_color=theme.TEXT_PRIMARY,
         )
-        title.pack(anchor="w")
+        sec1_title.pack(side="left")
 
-        # -------------------------------------------------------------
-        # SECCIÓN 1: TIPO DE CONTENIDO (PAYLOAD)
-        # -------------------------------------------------------------
-        section1_label = customtkinter.CTkLabel(
-            self.sidebar_scroll, text="01. TIPO DE CONTENIDO", font=("Geist", 12, "bold"), text_color="#849495"
+        sample_btn = customtkinter.CTkButton(
+            sec1_hdr,
+            text="Cargar ejemplo",
+            image=self.icons.get("spark", "surface", 14),
+            compound="left",
+            font=self.fonts.font("label"),
+            height=28,
+            corner_radius=theme.RADIUS_CONTROL,
+            fg_color=theme.BG_CONTROL,
+            hover_color=theme.BG_CONTROL_HOVER,
+            text_color=theme.TEXT_PRIMARY,
+            command=self._load_sample_for_current_tab,
         )
-        section1_label.pack(anchor="w", padx=12, pady=(8, 6))
+        sample_btn.pack(side="right")
 
-        # Grid de botones de Payload
-        self.payload_buttons_frame = customtkinter.CTkFrame(self.sidebar_scroll, fg_color="#1e2024", corner_radius=10)
-        self.payload_buttons_frame.pack(fill="x", padx=12, pady=(0, 12))
-
-        payload_types = [
-            ("🔗 URL", "URL"),
-            ("💬 WhatsApp", "WhatsApp"),
-            ("📶 Wi-Fi", "Wi-Fi"),
-            ("🎴 vCard", "vCard"),
-            ("✉️ Email", "Email"),
-            ("📱 SMS", "SMS"),
-            ("📞 Teléfono", "Phone"),
-            ("📍 Geo", "Geo"),
-            ("📝 Texto", "Text"),
-            ("📅 Evento", "Calendar"),
-            ("₿ Bitcoin", "Bitcoin"),
-            ("📦 Masivo", "Bulk")
-        ]
+        # Cuadrícula 4x3 de tipos de contenido
+        self.payload_buttons_frame = customtkinter.CTkFrame(
+            self.sidebar_scroll,
+            fg_color=theme.BG_CARD,
+            corner_radius=theme.RADIUS_CARD,
+            border_width=1,
+            border_color=theme.BORDER_SUBTLE,
+        )
+        self.payload_buttons_frame.pack(fill="x", padx=12, pady=(0, 10))
 
         self.payload_btn_dict = {}
-        for idx, (label_txt, p_type) in enumerate(payload_types):
-            r = idx // 4
-            c = idx % 4
+        self.payload_icon_map = {}
+        for idx, (display_name, p_type, icon_name) in enumerate(PAYLOAD_CATALOG):
+            r, c = idx // 4, idx % 4
+            self.payload_icon_map[p_type] = icon_name
             btn = customtkinter.CTkButton(
                 self.payload_buttons_frame,
-                text=label_txt,
-                font=("Hanken Grotesk", 12, "bold"),
-                height=36,
-                corner_radius=8,
-                fg_color="#282a2e",
-                text_color="#e2e2e8",
-                hover_color="#006970",
-                command=lambda pt=p_type: self._switch_payload_tab(pt)
+                text=display_name,
+                image=self.icons.get(icon_name, "surface", 15),
+                compound="left",
+                anchor="w",
+                font=self.fonts.font("label"),
+                height=theme.CONTROL_HEIGHT,
+                corner_radius=theme.RADIUS_CONTROL,
+                fg_color=theme.BG_CONTROL,
+                hover_color=theme.BG_CONTROL_HOVER,
+                text_color=theme.TEXT_PRIMARY,
+                command=lambda pt=p_type: self._switch_payload_tab(pt),
             )
-            btn.grid(row=r, column=c, padx=4, pady=4, sticky="ew")
+            btn.grid(row=r, column=c, padx=5, pady=5, sticky="ew")
             self.payload_buttons_frame.grid_columnconfigure(c, weight=1)
             self.payload_btn_dict[p_type] = btn
 
-        # Contenedor dinámico del formulario de payload
-        self.payload_form_frame = customtkinter.CTkFrame(self.sidebar_scroll, fg_color="#1e2024", corner_radius=10)
+        # Formulario dinámico
+        self.payload_form_frame = customtkinter.CTkFrame(
+            self.sidebar_scroll,
+            fg_color=theme.BG_CARD,
+            corner_radius=theme.RADIUS_CARD,
+            border_width=1,
+            border_color=theme.BORDER_SUBTLE,
+        )
         self.payload_form_frame.pack(fill="x", padx=12, pady=(0, 16))
 
-        # -------------------------------------------------------------
-        # SECCIÓN 2: DESIGN STUDIO & ESTILOS
-        # -------------------------------------------------------------
-        section2_label = customtkinter.CTkLabel(
-            self.sidebar_scroll, text="02. DESIGN STUDIO", font=("Geist", 12, "bold"), text_color="#849495"
+        # --- SECCIÓN 02: ESTUDIO DE DISEÑO ---
+        sec2_hdr = customtkinter.CTkFrame(self.sidebar_scroll, fg_color="transparent")
+        sec2_hdr.pack(fill="x", padx=12, pady=(4, 8))
+
+        sec2_badge = customtkinter.CTkLabel(
+            sec2_hdr,
+            text="02",
+            font=self.fonts.font("mono_bold"),
+            text_color=theme.TEXT_ACCENT,
         )
-        section2_label.pack(anchor="w", padx=12, pady=(8, 6))
+        sec2_badge.pack(side="left", padx=(0, 6))
 
-        studio_frame = customtkinter.CTkFrame(self.sidebar_scroll, fg_color="#1e2024", corner_radius=10)
-        studio_frame.pack(fill="x", padx=12, pady=(0, 16))
-
-        # Presets Rápidos (Remix)
-        preset_lbl = customtkinter.CTkLabel(
-            studio_frame, text="Presets de Estilo (Remix):", font=("Hanken Grotesk", 12, "bold"), text_color="#e2e2e8"
+        sec2_title = customtkinter.CTkLabel(
+            sec2_hdr,
+            text="ESTUDIO DE DISEÑO",
+            font=self.fonts.font("section"),
+            text_color=theme.TEXT_PRIMARY,
         )
-        preset_lbl.pack(anchor="w", padx=12, pady=(12, 4))
+        sec2_title.pack(side="left")
 
-        presets_subframe = customtkinter.CTkFrame(studio_frame, fg_color="transparent")
-        presets_subframe.pack(fill="x", padx=12, pady=(0, 12))
+        studio_container = customtkinter.CTkFrame(
+            self.sidebar_scroll,
+            fg_color=theme.BG_CARD,
+            corner_radius=theme.RADIUS_CARD,
+            border_width=1,
+            border_color=theme.BORDER_SUBTLE,
+        )
+        studio_container.pack(fill="x", padx=12, pady=(0, 14))
 
-        for p_name in PRESET_THEMES.keys():
-            p_btn = customtkinter.CTkButton(
-                presets_subframe,
-                text=p_name,
-                font=("Hanken Grotesk", 11),
-                height=28,
-                corner_radius=6,
-                fg_color="#282a2e",
-                hover_color="#00f0ff",
-                text_color="#e2e2e8",
-                command=lambda name=p_name: self._apply_preset_theme(name)
+        # Barra segmentada accesible (4 pestañas)
+        seg_bar = customtkinter.CTkFrame(
+            studio_container,
+            fg_color=theme.BG_INPUT,
+            corner_radius=theme.RADIUS_CONTROL,
+            border_width=1,
+            border_color=theme.BORDER_SUBTLE,
+        )
+        seg_bar.pack(fill="x", padx=12, pady=(12, 10))
+
+        self.studio_tab_btns = {}
+        self.studio_tab_frames = {}
+        tab_names = ["Estilo", "Colores", "Logo", "Texto y Salida"]
+        for col, t_name in enumerate(tab_names):
+            seg_bar.grid_columnconfigure(col, weight=1)
+            btn = customtkinter.CTkButton(
+                seg_bar,
+                text=t_name,
+                font=self.fonts.font("label"),
+                height=32,
+                corner_radius=theme.RADIUS_CONTROL - 1,
+                fg_color="transparent",
+                hover_color=theme.BG_CONTROL_HOVER,
+                text_color=theme.TEXT_PRIMARY,
+                command=lambda n=t_name: self._switch_studio_tab(n),
             )
-            p_btn.pack(side="left", padx=3, pady=2)
+            btn.grid(row=0, column=col, padx=3, pady=3, sticky="ew")
+            self.studio_tab_btns[t_name] = btn
 
-        # Formas de Módulos
+            pane = customtkinter.CTkFrame(studio_container, fg_color="transparent")
+            self.studio_tab_frames[t_name] = pane
+
+        self._build_tab_style(self.studio_tab_frames["Estilo"])
+        self._build_tab_colors(self.studio_tab_frames["Colores"])
+        self._build_tab_logo(self.studio_tab_frames["Logo"])
+        self._build_tab_text_output(self.studio_tab_frames["Texto y Salida"])
+
+    def _switch_studio_tab(self, tab_name: str):
+        self.active_studio_tab = tab_name
+        for name, btn in self.studio_tab_btns.items():
+            if name == tab_name:
+                btn.configure(
+                    fg_color=theme.AZURE,
+                    hover_color=theme.AZURE_HOVER,
+                    text_color=theme.TEXT_ON_ACCENT,
+                )
+            else:
+                btn.configure(
+                    fg_color="transparent",
+                    hover_color=theme.BG_CONTROL_HOVER,
+                    text_color=theme.TEXT_PRIMARY,
+                )
+        for name, frame in self.studio_tab_frames.items():
+            if name == tab_name:
+                frame.pack(fill="x", padx=12, pady=(0, 12))
+            else:
+                frame.pack_forget()
+
+    def _build_tab_style(self, parent):
+        presets_lbl = customtkinter.CTkLabel(
+            parent,
+            text="Presets rápidos",
+            font=self.fonts.font("body_bold"),
+            text_color=theme.TEXT_PRIMARY,
+        )
+        presets_lbl.pack(anchor="w", pady=(2, 6))
+
+        presets_grid = customtkinter.CTkFrame(parent, fg_color="transparent")
+        presets_grid.pack(fill="x", pady=(0, 12))
+
+        self.preset_btns = {}
+        for idx, p_name in enumerate(theme.PRESET_THEMES.keys()):
+            r, c = idx // 4, idx % 4
+            presets_grid.grid_columnconfigure(c, weight=1)
+            btn = customtkinter.CTkButton(
+                presets_grid,
+                text=p_name,
+                font=self.fonts.font("label"),
+                height=32,
+                corner_radius=theme.RADIUS_CONTROL,
+                fg_color=theme.BG_CONTROL,
+                hover_color=theme.BG_CONTROL_HOVER,
+                text_color=theme.TEXT_PRIMARY,
+                command=lambda n=p_name: self._apply_preset_theme(n),
+            )
+            btn.grid(row=r, column=c, padx=3, pady=3, sticky="ew")
+            self.preset_btns[p_name] = btn
+        self._refresh_preset_highlight()
+
+        # Forma de módulos
         mshape_lbl = customtkinter.CTkLabel(
-            studio_frame, text="Forma de Módulos:", font=("Hanken Grotesk", 12, "bold"), text_color="#e2e2e8"
+            parent,
+            text="Forma de módulos",
+            font=self.fonts.font("body_bold"),
+            text_color=theme.TEXT_PRIMARY,
         )
-        mshape_lbl.pack(anchor="w", padx=12, pady=(8, 4))
+        mshape_lbl.pack(anchor="w", pady=(0, 4))
 
-        module_options = [
-            "square", "soft_rounded", "dots", "organic", "diamond",
-            "pebble", "leaf", "star", "heart", "cross",
-            "rounded", "horizontal_bars", "vertical_bars", "gapped_square"
-        ]
         mshape_menu = customtkinter.CTkOptionMenu(
-            studio_frame,
-            values=module_options,
-            variable=self.module_shape,
-            fg_color="#282a2e",
-            button_color="#333539",
-            text_color="#e2e2e8",
-            command=lambda val: self._on_setting_changed()
+            parent,
+            values=list(theme.MODULE_SHAPE_MAP.keys()),
+            variable=self.module_shape_label,
+            height=theme.CONTROL_HEIGHT,
+            corner_radius=theme.RADIUS_CONTROL,
+            font=self.fonts.font("body"),
+            fg_color=theme.BG_INPUT,
+            button_color=theme.BG_CONTROL,
+            button_hover_color=theme.BG_CONTROL_HOVER,
+            text_color=theme.TEXT_PRIMARY,
+            command=lambda _v: self._on_manual_style_changed(),
         )
-        mshape_menu.pack(fill="x", padx=12, pady=(0, 12))
+        mshape_menu.pack(fill="x", pady=(0, 10))
 
-        # Finder Frames & Centers (Esquinas Ojos)
-        finders_grid = customtkinter.CTkFrame(studio_frame, fg_color="transparent")
-        finders_grid.pack(fill="x", padx=12, pady=(0, 12))
+        # Ojos de búsqueda
+        finders_grid = customtkinter.CTkFrame(parent, fg_color="transparent")
+        finders_grid.pack(fill="x", pady=(0, 12))
         finders_grid.grid_columnconfigure((0, 1), weight=1)
 
-        ff_lbl = customtkinter.CTkLabel(finders_grid, text="Marco de Ojos:", font=("Hanken Grotesk", 11, "bold"))
-        ff_lbl.grid(row=0, column=0, sticky="w", padx=4)
+        ff_lbl = customtkinter.CTkLabel(
+            finders_grid,
+            text="Marco de ojos",
+            font=self.fonts.font("label"),
+            text_color=theme.TEXT_SECONDARY,
+        )
+        ff_lbl.grid(row=0, column=0, sticky="w", padx=(0, 4), pady=(0, 4))
         ff_menu = customtkinter.CTkOptionMenu(
-            finders_grid, values=["square", "circle", "soft_square", "leaf", "diamond", "shield"], variable=self.finder_frame_shape,
-            fg_color="#282a2e", button_color="#333539", command=lambda val: self._on_setting_changed()
+            finders_grid,
+            values=list(theme.FINDER_FRAME_MAP.keys()),
+            variable=self.finder_frame_label,
+            height=theme.CONTROL_HEIGHT,
+            corner_radius=theme.RADIUS_CONTROL,
+            font=self.fonts.font("body"),
+            fg_color=theme.BG_INPUT,
+            button_color=theme.BG_CONTROL,
+            button_hover_color=theme.BG_CONTROL_HOVER,
+            text_color=theme.TEXT_PRIMARY,
+            command=lambda _v: self._on_manual_style_changed(),
         )
-        ff_menu.grid(row=1, column=0, sticky="ew", padx=4, pady=2)
+        ff_menu.grid(row=1, column=0, sticky="ew", padx=(0, 4))
 
-        fc_lbl = customtkinter.CTkLabel(finders_grid, text="Centro de Ojos:", font=("Hanken Grotesk", 11, "bold"))
-        fc_lbl.grid(row=0, column=1, sticky="w", padx=4)
+        fc_lbl = customtkinter.CTkLabel(
+            finders_grid,
+            text="Centro de ojos",
+            font=self.fonts.font("label"),
+            text_color=theme.TEXT_SECONDARY,
+        )
+        fc_lbl.grid(row=0, column=1, sticky="w", padx=(4, 0), pady=(0, 4))
         fc_menu = customtkinter.CTkOptionMenu(
-            finders_grid, values=["square", "circle", "soft_square", "diamond", "leaf", "star", "heart"], variable=self.finder_center_shape,
-            fg_color="#282a2e", button_color="#333539", command=lambda val: self._on_setting_changed()
+            finders_grid,
+            values=list(theme.FINDER_CENTER_MAP.keys()),
+            variable=self.finder_center_label,
+            height=theme.CONTROL_HEIGHT,
+            corner_radius=theme.RADIUS_CONTROL,
+            font=self.fonts.font("body"),
+            fg_color=theme.BG_INPUT,
+            button_color=theme.BG_CONTROL,
+            button_hover_color=theme.BG_CONTROL_HOVER,
+            text_color=theme.TEXT_PRIMARY,
+            command=lambda _v: self._on_manual_style_changed(),
         )
-        fc_menu.grid(row=1, column=1, sticky="ew", padx=4, pady=2)
+        fc_menu.grid(row=1, column=1, sticky="ew", padx=(4, 0))
 
-        # Selectores de Color
-        color_grid = customtkinter.CTkFrame(studio_frame, fg_color="transparent")
-        color_grid.pack(fill="x", padx=12, pady=(0, 12))
-        color_grid.grid_columnconfigure((0, 1, 2, 3), weight=1)
+        # Sliders con lectura en vivo
+        sliders_grid = customtkinter.CTkFrame(parent, fg_color="transparent")
+        sliders_grid.pack(fill="x")
+        sliders_grid.grid_columnconfigure((0, 1), weight=1)
 
-        self.btn_color_mod = customtkinter.CTkButton(
-            color_grid, text="Módulos", font=("Hanken Grotesk", 11), fg_color=self.module_color,
-            command=lambda: self._choose_color("module")
+        mod_hdr = customtkinter.CTkFrame(sliders_grid, fg_color="transparent")
+        mod_hdr.grid(row=0, column=0, sticky="ew", padx=(0, 6))
+        customtkinter.CTkLabel(
+            mod_hdr, text="Escala de módulo", font=self.fonts.font("label"), text_color=theme.TEXT_SECONDARY
+        ).pack(side="left")
+        self.mod_scale_val_lbl = customtkinter.CTkLabel(
+            mod_hdr, text="1.00×", font=self.fonts.font("mono_bold"), text_color=theme.TEXT_ACCENT
         )
-        self.btn_color_mod.grid(row=0, column=0, padx=2, pady=4)
+        self.mod_scale_val_lbl.pack(side="right")
 
-        self.btn_color_bg = customtkinter.CTkButton(
-            color_grid, text="Fondo", font=("Hanken Grotesk", 11), fg_color=self.back_color,
-            text_color="#000000" if self.back_color=="#ffffff" else "#ffffff", command=lambda: self._choose_color("back")
+        mod_slider = customtkinter.CTkSlider(
+            sliders_grid,
+            from_=0.5,
+            to=1.0,
+            number_of_steps=20,
+            variable=self.module_scale,
+            progress_color=theme.AZURE,
+            button_color=theme.AZURE,
+            button_hover_color=theme.AZURE_HOVER,
+            command=self._on_module_scale_moved,
         )
-        self.btn_color_bg.grid(row=0, column=1, padx=2, pady=4)
+        mod_slider.grid(row=1, column=0, sticky="ew", padx=(0, 6), pady=(4, 0))
 
-        self.btn_color_ff = customtkinter.CTkButton(
-            color_grid, text="Marco Ojos", font=("Hanken Grotesk", 11), fg_color=self.finder_frame_color,
-            command=lambda: self._choose_color("fframe")
+        rad_hdr = customtkinter.CTkFrame(sliders_grid, fg_color="transparent")
+        rad_hdr.grid(row=0, column=1, sticky="ew", padx=(6, 0))
+        customtkinter.CTkLabel(
+            rad_hdr, text="Radio de tarjeta", font=self.fonts.font("label"), text_color=theme.TEXT_SECONDARY
+        ).pack(side="left")
+        self.card_radius_val_lbl = customtkinter.CTkLabel(
+            rad_hdr, text="0%", font=self.fonts.font("mono_bold"), text_color=theme.TEXT_ACCENT
         )
-        self.btn_color_ff.grid(row=0, column=2, padx=2, pady=4)
+        self.card_radius_val_lbl.pack(side="right")
 
-        self.btn_color_fc = customtkinter.CTkButton(
-            color_grid, text="Centro Ojos", font=("Hanken Grotesk", 11), fg_color=self.finder_center_color,
-            command=lambda: self._choose_color("fcenter")
+        rad_slider = customtkinter.CTkSlider(
+            sliders_grid,
+            from_=0.0,
+            to=20.0,
+            number_of_steps=20,
+            variable=self.card_corner_radius,
+            progress_color=theme.AZURE,
+            button_color=theme.AZURE,
+            button_hover_color=theme.AZURE_HOVER,
+            command=self._on_card_radius_moved,
         )
-        self.btn_color_fc.grid(row=0, column=3, padx=2, pady=4)
+        rad_slider.grid(row=1, column=1, sticky="ew", padx=(6, 0), pady=(4, 0))
 
-        # Logo Central & Marcas Predeterminadas
-        logo_sec_lbl = customtkinter.CTkLabel(
-            studio_frame, text="Logo Central:", font=("Hanken Grotesk", 12, "bold"), text_color="#e2e2e8"
+    def _build_tab_colors(self, parent):
+        info_lbl = customtkinter.CTkLabel(
+            parent,
+            text="Selecciona cada color y valida que la relación WCAG frente al fondo sea ≥ 4.5:1.",
+            font=self.fonts.font("caption"),
+            text_color=theme.TEXT_SECONDARY,
+            wraplength=520,
+            justify="left",
         )
-        logo_sec_lbl.pack(anchor="w", padx=12, pady=(8, 4))
+        info_lbl.pack(anchor="w", pady=(2, 10))
 
-        logo_subframe = customtkinter.CTkFrame(studio_frame, fg_color="transparent")
-        logo_subframe.pack(fill="x", padx=12, pady=(0, 8))
+        color_grid = customtkinter.CTkFrame(parent, fg_color="transparent")
+        color_grid.pack(fill="x", pady=(0, 10))
+        color_grid.grid_columnconfigure((0, 1), weight=1)
 
-        upload_logo_btn = customtkinter.CTkButton(
-            logo_subframe, text="📁 Subir Imagen", font=("Hanken Grotesk", 11), fg_color="#282a2e",
-            hover_color="#006970", command=self._upload_custom_logo
+        self.color_btns = {}
+        color_specs = [
+            ("module", "Módulos", self.module_color, 0, 0),
+            ("back", "Fondo", self.back_color, 0, 1),
+            ("fframe", "Marco de ojos", self.finder_frame_color, 1, 0),
+            ("fcenter", "Centro de ojos", self.finder_center_color, 1, 1),
+        ]
+        for target, title_txt, hex_val, r, c in color_specs:
+            btn = customtkinter.CTkButton(
+                color_grid,
+                text=f"{title_txt}  {hex_val.upper()}",
+                font=self.fonts.font("mono_bold"),
+                height=42,
+                corner_radius=theme.RADIUS_CONTROL,
+                border_width=1,
+                border_color=theme.BORDER_STRONG,
+                fg_color=hex_val,
+                hover_color=hex_val,
+                text_color=theme.readable_text_on(hex_val),
+                command=lambda t=target: self._choose_color(t),
+            )
+            btn.grid(row=r, column=c, padx=4, pady=4, sticky="ew")
+            self.color_btns[target] = (title_txt, btn)
+
+        actions_row = customtkinter.CTkFrame(parent, fg_color="transparent")
+        actions_row.pack(fill="x", pady=(4, 0))
+        actions_row.grid_columnconfigure((0, 1), weight=1)
+
+        swap_btn = customtkinter.CTkButton(
+            actions_row,
+            text="Intercambiar módulos / fondo",
+            image=self.icons.get("swap", "surface", 15),
+            compound="left",
+            font=self.fonts.font("label"),
+            height=theme.CONTROL_HEIGHT,
+            corner_radius=theme.RADIUS_CONTROL,
+            fg_color=theme.BG_CONTROL,
+            hover_color=theme.BG_CONTROL_HOVER,
+            text_color=theme.TEXT_PRIMARY,
+            command=self._swap_module_back_colors,
         )
-        upload_logo_btn.pack(side="left", padx=(0, 6))
+        swap_btn.grid(row=0, column=0, padx=(0, 4), sticky="ew")
 
-        remove_logo_btn = customtkinter.CTkButton(
-            logo_subframe, text="❌ Quitar", font=("Hanken Grotesk", 11), fg_color="#3a1e24",
-            hover_color="#93000a", command=self._remove_logo
+        nr_btn = customtkinter.CTkButton(
+            actions_row,
+            text="Aplicar paleta NightRaven",
+            font=self.fonts.font("label"),
+            height=theme.CONTROL_HEIGHT,
+            corner_radius=theme.RADIUS_CONTROL,
+            fg_color=theme.BG_CONTROL,
+            hover_color=theme.BG_CONTROL_HOVER,
+            text_color=theme.TEXT_PRIMARY,
+            command=lambda: self._apply_preset_theme("NightRaven"),
         )
-        remove_logo_btn.pack(side="left")
+        nr_btn.grid(row=0, column=1, padx=(4, 0), sticky="ew")
 
-        # Marcas Rápidas
-        brands_frame = customtkinter.CTkFrame(studio_frame, fg_color="transparent")
-        brands_frame.pack(fill="x", padx=12, pady=(0, 8))
+    def _build_tab_logo(self, parent):
+        top_row = customtkinter.CTkFrame(parent, fg_color="transparent")
+        top_row.pack(fill="x", pady=(2, 8))
+
+        upload_btn = customtkinter.CTkButton(
+            top_row,
+            text="Subir imagen",
+            image=self.icons.get("upload", "surface", 15),
+            compound="left",
+            font=self.fonts.font("label"),
+            height=theme.CONTROL_HEIGHT,
+            corner_radius=theme.RADIUS_CONTROL,
+            fg_color=theme.BG_CONTROL,
+            hover_color=theme.BG_CONTROL_HOVER,
+            text_color=theme.TEXT_PRIMARY,
+            command=self._upload_custom_logo,
+        )
+        upload_btn.pack(side="left", padx=(0, 8))
+
+        self.remove_logo_btn = customtkinter.CTkButton(
+            top_row,
+            text="Quitar logo",
+            image=self.icons.get("trash", "accent", 15),
+            compound="left",
+            font=self.fonts.font("label"),
+            height=theme.CONTROL_HEIGHT,
+            corner_radius=theme.RADIUS_CONTROL,
+            fg_color=theme.CRIMSON,
+            hover_color=theme.CRIMSON_HOVER,
+            text_color=theme.TEXT_ON_ACCENT,
+            command=self._remove_logo,
+        )
+        self.remove_logo_btn.pack(side="left")
+
+        self.logo_status_lbl = customtkinter.CTkLabel(
+            top_row,
+            text="Sin logo seleccionado",
+            font=self.fonts.font("caption"),
+            text_color=theme.TEXT_MUTED,
+        )
+        self.logo_status_lbl.pack(side="right")
+
+        # Marcas rápidas integradas
+        brands_lbl = customtkinter.CTkLabel(
+            parent,
+            text="Iconos rápidos",
+            font=self.fonts.font("label"),
+            text_color=theme.TEXT_SECONDARY,
+        )
+        brands_lbl.pack(anchor="w", pady=(4, 4))
+
+        brands_frame = customtkinter.CTkFrame(parent, fg_color="transparent")
+        brands_frame.pack(fill="x", pady=(0, 10))
+
+        self.brand_logo_entries = []
+        # Botón rápido del mark oficial NightRaven (elige versión claro/oscuro según el fondo del QR)
+        nr_dark = get_asset_path("media/brand/renders/nightraven-mark-dark.png")
+        nr_light = get_asset_path("media/brand/renders/nightraven-mark-light.png")
+        if os.path.exists(nr_dark) and os.path.exists(nr_light):
+            try:
+                pil_nr_d = Image.open(nr_dark).convert("RGBA")
+                pil_nr_l = Image.open(nr_light).convert("RGBA")
+                ctk_nr = customtkinter.CTkImage(light_image=pil_nr_l, dark_image=pil_nr_d, size=(22, 22))
+                nr_btn = customtkinter.CTkButton(
+                    brands_frame,
+                    image=ctk_nr,
+                    text="",
+                    width=40,
+                    height=38,
+                    corner_radius=theme.RADIUS_CONTROL,
+                    border_width=1,
+                    border_color=theme.BORDER_SUBTLE,
+                    fg_color=theme.BG_INPUT,
+                    hover_color=theme.BG_CONTROL_HOVER,
+                    command=self._set_nightraven_brand_logo,
+                )
+                nr_btn.pack(side="left", padx=3)
+                self.brand_logo_entries.append((nr_btn, {nr_light, nr_dark}))
+            except Exception:
+                pass
 
         brand_list = ["whatsapp", "instagram", "facebook", "wifi", "mail", "phone", "link"]
         for b_name in brand_list:
             b_path = get_asset_path(f"media/brands/{b_name}.png")
             if os.path.exists(b_path):
                 try:
-                    pil_b = Image.open(b_path).resize((22, 22))
-                    ctk_b = customtkinter.CTkImage(pil_b, size=(22, 22))
+                    pil_b = Image.open(b_path).convert("RGBA")
+                    ctk_b = customtkinter.CTkImage(light_image=pil_b, dark_image=pil_b, size=(22, 22))
                     b_btn = customtkinter.CTkButton(
-                        brands_frame, image=ctk_b, text="", width=34, height=34, fg_color="#282a2e",
-                        hover_color="#00f0ff", command=lambda p=b_path: self._set_brand_logo(p)
+                        brands_frame,
+                        image=ctk_b,
+                        text="",
+                        width=40,
+                        height=38,
+                        corner_radius=theme.RADIUS_CONTROL,
+                        border_width=1,
+                        border_color=theme.BORDER_SUBTLE,
+                        fg_color=theme.BG_INPUT,
+                        hover_color=theme.BG_CONTROL_HOVER,
+                        command=lambda p=b_path, k=b_name: self._set_brand_logo(p, k),
                     )
-                    b_btn.pack(side="left", padx=2)
+                    b_btn.pack(side="left", padx=3)
+                    self.brand_logo_entries.append((b_btn, {b_path}))
                 except Exception:
                     pass
 
-        # Toggle y Selector de Color para Fondo de Logo (Show logo background & color)
-        logo_bg_frame = customtkinter.CTkFrame(studio_frame, fg_color="transparent")
-        logo_bg_frame.pack(fill="x", padx=12, pady=(4, 6))
+        # Fondo protector y color
+        pad_row = customtkinter.CTkFrame(parent, fg_color="transparent")
+        pad_row.pack(fill="x", pady=(2, 8))
 
-        logo_pad_switch = customtkinter.CTkSwitch(
-            logo_bg_frame, text="Show logo background", variable=self.logo_background_pad,
-            font=("Hanken Grotesk", 11, "bold"), progress_color="#00f0ff", command=lambda: self._on_setting_changed()
+        self.logo_pad_switch = customtkinter.CTkSwitch(
+            pad_row,
+            text="Fondo protector del logo",
+            variable=self.logo_background_pad,
+            font=self.fonts.font("body_bold"),
+            text_color=theme.TEXT_PRIMARY,
+            progress_color=theme.AZURE,
+            command=self._on_logo_pad_toggled,
         )
-        logo_pad_switch.pack(side="left")
+        self.logo_pad_switch.pack(side="left")
 
         self.btn_color_logo_bg = customtkinter.CTkButton(
-            logo_bg_frame, text="Logo BG Color", font=("Hanken Grotesk", 10), width=100, height=26,
-            fg_color=self.logo_background_color, text_color="#000000" if self.logo_background_color=="#ffffff" else "#ffffff",
-            command=lambda: self._choose_color("logobg")
+            pad_row,
+            text=f"Fondo {self.logo_background_color.upper()}",
+            font=self.fonts.font("mono_bold"),
+            width=140,
+            height=32,
+            corner_radius=theme.RADIUS_CONTROL,
+            border_width=1,
+            border_color=theme.BORDER_STRONG,
+            fg_color=self.logo_background_color,
+            hover_color=self.logo_background_color,
+            text_color=theme.readable_text_on(self.logo_background_color),
+            command=lambda: self._choose_color("logobg"),
         )
         self.btn_color_logo_bg.pack(side="right")
 
-        # Grid de Sliders de Ajuste Fino (Module size, Logo size, Card corner radius)
-        sliders_grid = customtkinter.CTkFrame(studio_frame, fg_color="transparent")
-        sliders_grid.pack(fill="x", padx=12, pady=(0, 8))
-        sliders_grid.grid_columnconfigure((0, 1, 2), weight=1)
-
-        # Module size slider
-        mod_sz_lbl = customtkinter.CTkLabel(sliders_grid, text="Module size:", font=("Hanken Grotesk", 11))
-        mod_sz_lbl.grid(row=0, column=0, sticky="w")
-        mod_sz_slider = customtkinter.CTkSlider(
-            sliders_grid, from_=0.5, to=1.0, variable=self.module_scale,
-            button_color="#00f0ff", button_hover_color="#00dbe9", command=lambda val: self._on_setting_changed()
+        # Proporción de logo
+        ratio_hdr = customtkinter.CTkFrame(parent, fg_color="transparent")
+        ratio_hdr.pack(fill="x")
+        customtkinter.CTkLabel(
+            ratio_hdr,
+            text="Proporción del logo central",
+            font=self.fonts.font("label"),
+            text_color=theme.TEXT_SECONDARY,
+        ).pack(side="left")
+        self.logo_ratio_val_lbl = customtkinter.CTkLabel(
+            ratio_hdr, text="22%", font=self.fonts.font("mono_bold"), text_color=theme.TEXT_ACCENT
         )
-        mod_sz_slider.grid(row=1, column=0, sticky="ew", padx=2, pady=(0, 4))
+        self.logo_ratio_val_lbl.pack(side="right")
 
-        # Logo size slider
-        logo_sz_lbl = customtkinter.CTkLabel(sliders_grid, text="Logo size:", font=("Hanken Grotesk", 11))
-        logo_sz_lbl.grid(row=0, column=1, sticky="w")
-        logo_sz_slider = customtkinter.CTkSlider(
-            sliders_grid, from_=0.05, to=0.35, variable=self.logo_ratio,
-            button_color="#00f0ff", button_hover_color="#00dbe9", command=lambda val: self._on_setting_changed()
+        self.logo_ratio_slider = customtkinter.CTkSlider(
+            parent,
+            from_=0.05,
+            to=0.35,
+            number_of_steps=30,
+            variable=self.logo_ratio,
+            progress_color=theme.AZURE,
+            button_color=theme.AZURE,
+            button_hover_color=theme.AZURE_HOVER,
+            command=self._on_logo_ratio_moved,
         )
-        logo_sz_slider.grid(row=1, column=1, sticky="ew", padx=2, pady=(0, 4))
+        self.logo_ratio_slider.pack(fill="x", pady=(4, 2))
 
-        # Card corner radius slider
-        card_r_lbl = customtkinter.CTkLabel(sliders_grid, text="Card corner radius:", font=("Hanken Grotesk", 11))
-        card_r_lbl.grid(row=0, column=2, sticky="w")
-        card_r_slider = customtkinter.CTkSlider(
-            sliders_grid, from_=0.0, to=20.0, variable=self.card_corner_radius,
-            button_color="#00f0ff", button_hover_color="#00dbe9", command=lambda val: self._on_setting_changed()
-        )
-        card_r_slider.grid(row=1, column=2, sticky="ew", padx=2, pady=(0, 4))
-
-        # Encabezado Superior (Add top heading)
-        head_frame = customtkinter.CTkFrame(studio_frame, fg_color="transparent")
-        head_frame.pack(fill="x", padx=12, pady=(8, 2))
+    def _build_tab_text_output(self, parent):
+        # Encabezado superior
+        head_row = customtkinter.CTkFrame(parent, fg_color="transparent")
+        head_row.pack(fill="x", pady=(2, 4))
 
         head_switch = customtkinter.CTkSwitch(
-            head_frame, text="Add top heading", variable=self.use_top_heading,
-            font=("Hanken Grotesk", 11, "bold"), progress_color="#00f0ff", command=lambda: self._on_setting_changed()
+            head_row,
+            text="Encabezado superior",
+            variable=self.use_top_heading,
+            font=self.fonts.font("body_bold"),
+            text_color=theme.TEXT_PRIMARY,
+            progress_color=theme.AZURE,
+            command=self._on_text_toggle_changed,
         )
         head_switch.pack(side="left")
 
+        self.head_size_lbl = customtkinter.CTkLabel(
+            head_row, text="24 pt", font=self.fonts.font("mono_bold"), text_color=theme.TEXT_ACCENT
+        )
+        self.head_size_lbl.pack(side="right", padx=(8, 0))
+
         self.btn_color_head = customtkinter.CTkButton(
-            head_frame, text="Heading Color", font=("Hanken Grotesk", 10), width=100, height=24,
-            fg_color=self.top_heading_color, command=lambda: self._choose_color("head")
+            head_row,
+            text=self.top_heading_color.upper(),
+            font=self.fonts.font("mono_bold"),
+            width=98,
+            height=28,
+            corner_radius=theme.RADIUS_CONTROL,
+            border_width=1,
+            border_color=theme.BORDER_STRONG,
+            fg_color=self.top_heading_color,
+            hover_color=self.top_heading_color,
+            text_color=theme.readable_text_on(self.top_heading_color),
+            command=lambda: self._choose_color("head"),
         )
         self.btn_color_head.pack(side="right")
 
-        head_ctrl_grid = customtkinter.CTkFrame(studio_frame, fg_color="transparent")
-        head_ctrl_grid.pack(fill="x", padx=12, pady=(0, 8))
-        head_ctrl_grid.grid_columnconfigure(0, weight=3)
-        head_ctrl_grid.grid_columnconfigure(1, weight=2)
+        head_ctrl = customtkinter.CTkFrame(parent, fg_color="transparent")
+        head_ctrl.pack(fill="x", pady=(0, 10))
+        head_ctrl.grid_columnconfigure(0, weight=3)
+        head_ctrl.grid_columnconfigure(1, weight=2)
 
-        self.head_entry = customtkinter.CTkEntry(head_ctrl_grid, textvariable=self.top_heading_text, placeholder_text="Heading text...")
-        self.head_entry.grid(row=0, column=0, sticky="ew", padx=(0, 4))
-        self.head_entry.bind("<KeyRelease>", lambda e: self._on_setting_changed())
-
-        head_sz_slider = customtkinter.CTkSlider(
-            head_ctrl_grid, from_=12, to=48, variable=self.top_heading_size,
-            button_color="#00f0ff", command=lambda val: self._on_setting_changed()
+        self.head_entry = customtkinter.CTkEntry(
+            head_ctrl,
+            textvariable=self.top_heading_text,
+            placeholder_text="Texto superior...",
+            height=theme.CONTROL_HEIGHT,
+            corner_radius=theme.RADIUS_CONTROL,
+            font=self.fonts.font("body"),
+            fg_color=theme.BG_INPUT,
+            border_color=theme.BORDER_STRONG,
+            text_color=theme.TEXT_PRIMARY,
         )
-        head_sz_slider.grid(row=0, column=1, sticky="ew", padx=(4, 0))
+        self.head_entry.grid(row=0, column=0, sticky="ew", padx=(0, 8))
+        self.head_entry.bind("<KeyRelease>", lambda _e: self._schedule_render_preview())
 
-        # Leyenda Inferior (Add bottom caption)
-        cap_frame = customtkinter.CTkFrame(studio_frame, fg_color="transparent")
-        cap_frame.pack(fill="x", padx=12, pady=(6, 2))
+        self.head_sz_slider = customtkinter.CTkSlider(
+            head_ctrl,
+            from_=12,
+            to=48,
+            number_of_steps=36,
+            variable=self.top_heading_size,
+            progress_color=theme.AZURE,
+            button_color=theme.AZURE,
+            button_hover_color=theme.AZURE_HOVER,
+            command=self._on_head_size_moved,
+        )
+        self.head_sz_slider.grid(row=0, column=1, sticky="ew")
+
+        # Leyenda inferior
+        cap_row = customtkinter.CTkFrame(parent, fg_color="transparent")
+        cap_row.pack(fill="x", pady=(2, 4))
 
         cap_switch = customtkinter.CTkSwitch(
-            cap_frame, text="Add bottom caption", variable=self.use_bottom_caption,
-            font=("Hanken Grotesk", 11, "bold"), progress_color="#00f0ff", command=lambda: self._on_setting_changed()
+            cap_row,
+            text="Leyenda inferior",
+            variable=self.use_bottom_caption,
+            font=self.fonts.font("body_bold"),
+            text_color=theme.TEXT_PRIMARY,
+            progress_color=theme.AZURE,
+            command=self._on_text_toggle_changed,
         )
         cap_switch.pack(side="left")
 
+        self.cap_size_lbl = customtkinter.CTkLabel(
+            cap_row, text="20 pt", font=self.fonts.font("mono_bold"), text_color=theme.TEXT_ACCENT
+        )
+        self.cap_size_lbl.pack(side="right", padx=(8, 0))
+
         self.btn_color_cap = customtkinter.CTkButton(
-            cap_frame, text="Caption Color", font=("Hanken Grotesk", 10), width=100, height=24,
-            fg_color=self.bottom_caption_color, command=lambda: self._choose_color("cap")
+            cap_row,
+            text=self.bottom_caption_color.upper(),
+            font=self.fonts.font("mono_bold"),
+            width=98,
+            height=28,
+            corner_radius=theme.RADIUS_CONTROL,
+            border_width=1,
+            border_color=theme.BORDER_STRONG,
+            fg_color=self.bottom_caption_color,
+            hover_color=self.bottom_caption_color,
+            text_color=theme.readable_text_on(self.bottom_caption_color),
+            command=lambda: self._choose_color("cap"),
         )
         self.btn_color_cap.pack(side="right")
 
-        cap_ctrl_grid = customtkinter.CTkFrame(studio_frame, fg_color="transparent")
-        cap_ctrl_grid.pack(fill="x", padx=12, pady=(0, 12))
-        cap_ctrl_grid.grid_columnconfigure(0, weight=3)
-        cap_ctrl_grid.grid_columnconfigure(1, weight=2)
+        cap_ctrl = customtkinter.CTkFrame(parent, fg_color="transparent")
+        cap_ctrl.pack(fill="x", pady=(0, 10))
+        cap_ctrl.grid_columnconfigure(0, weight=3)
+        cap_ctrl.grid_columnconfigure(1, weight=2)
 
-        self.cap_entry = customtkinter.CTkEntry(cap_ctrl_grid, textvariable=self.bottom_caption_text, placeholder_text="Caption text...")
-        self.cap_entry.grid(row=0, column=0, sticky="ew", padx=(0, 4))
-        self.cap_entry.bind("<KeyRelease>", lambda e: self._on_setting_changed())
-
-        cap_sz_slider = customtkinter.CTkSlider(
-            cap_ctrl_grid, from_=12, to=48, variable=self.bottom_caption_size,
-            button_color="#00f0ff", command=lambda val: self._on_setting_changed()
+        self.cap_entry = customtkinter.CTkEntry(
+            cap_ctrl,
+            textvariable=self.bottom_caption_text,
+            placeholder_text="Texto inferior...",
+            height=theme.CONTROL_HEIGHT,
+            corner_radius=theme.RADIUS_CONTROL,
+            font=self.fonts.font("body"),
+            fg_color=theme.BG_INPUT,
+            border_color=theme.BORDER_STRONG,
+            text_color=theme.TEXT_PRIMARY,
         )
-        cap_sz_slider.grid(row=0, column=1, sticky="ew", padx=(4, 0))
+        self.cap_entry.grid(row=0, column=0, sticky="ew", padx=(0, 8))
+        self.cap_entry.bind("<KeyRelease>", lambda _e: self._schedule_render_preview())
 
-        # Selector de Tipo de Fuente (Font Family)
-        font_fam_frame = customtkinter.CTkFrame(studio_frame, fg_color="transparent")
-        font_fam_frame.pack(fill="x", padx=12, pady=(0, 10))
-
-        font_fam_lbl = customtkinter.CTkLabel(font_fam_frame, text="Tipo de Fuente:", font=("Hanken Grotesk", 11, "bold"))
-        font_fam_lbl.pack(side="left")
-
-        font_fam_menu = customtkinter.CTkOptionMenu(
-            font_fam_frame, values=["Sans-Serif", "Serif", "Monospace", "Trebuchet", "Impact", "Futura"],
-            variable=self.font_family, fg_color="#282a2e", button_color="#333539", width=140,
-            command=lambda val: self._on_setting_changed()
+        self.cap_sz_slider = customtkinter.CTkSlider(
+            cap_ctrl,
+            from_=12,
+            to=48,
+            number_of_steps=36,
+            variable=self.bottom_caption_size,
+            progress_color=theme.AZURE,
+            button_color=theme.AZURE,
+            button_hover_color=theme.AZURE_HOVER,
+            command=self._on_cap_size_moved,
         )
-        font_fam_menu.pack(side="right")
+        self.cap_sz_slider.grid(row=0, column=1, sticky="ew")
 
-        # Fila de Tamaño / Padding / Damage recovery
-        export_cfg_grid = customtkinter.CTkFrame(studio_frame, fg_color="transparent")
-        export_cfg_grid.pack(fill="x", padx=12, pady=(0, 12))
-        export_cfg_grid.grid_columnconfigure((0, 1), weight=1)
+        # Tipografía y resolución
+        cfg_grid = customtkinter.CTkFrame(parent, fg_color="transparent")
+        cfg_grid.pack(fill="x", pady=(2, 10))
+        cfg_grid.grid_columnconfigure((0, 1), weight=1)
 
-        res_lbl = customtkinter.CTkLabel(export_cfg_grid, text="Size (Resolución):", font=("Hanken Grotesk", 11))
-        res_lbl.grid(row=0, column=0, sticky="w")
-        res_menu = customtkinter.CTkOptionMenu(
-            export_cfg_grid, values=["300px", "600px", "1200px", "2400px"], variable=self.target_resolution,
-            fg_color="#282a2e", button_color="#333539", command=lambda val: self._on_setting_changed()
+        customtkinter.CTkLabel(
+            cfg_grid, text="Tipografía del QR", font=self.fonts.font("label"), text_color=theme.TEXT_SECONDARY
+        ).grid(row=0, column=0, sticky="w", padx=(0, 6), pady=(0, 4))
+        customtkinter.CTkOptionMenu(
+            cfg_grid,
+            values=list(theme.QR_FONT_MAP.keys()),
+            variable=self.qr_font_label,
+            height=theme.CONTROL_HEIGHT,
+            corner_radius=theme.RADIUS_CONTROL,
+            font=self.fonts.font("body"),
+            fg_color=theme.BG_INPUT,
+            button_color=theme.BG_CONTROL,
+            button_hover_color=theme.BG_CONTROL_HOVER,
+            text_color=theme.TEXT_PRIMARY,
+            command=lambda _v: self._render_qr_preview(),
+        ).grid(row=1, column=0, sticky="ew", padx=(0, 6))
+
+        customtkinter.CTkLabel(
+            cfg_grid, text="Resolución de salida", font=self.fonts.font("label"), text_color=theme.TEXT_SECONDARY
+        ).grid(row=0, column=1, sticky="w", padx=(6, 0), pady=(0, 4))
+        customtkinter.CTkOptionMenu(
+            cfg_grid,
+            values=["300px", "600px", "1200px", "2400px"],
+            variable=self.target_resolution,
+            height=theme.CONTROL_HEIGHT,
+            corner_radius=theme.RADIUS_CONTROL,
+            font=self.fonts.font("mono"),
+            fg_color=theme.BG_INPUT,
+            button_color=theme.BG_CONTROL,
+            button_hover_color=theme.BG_CONTROL_HOVER,
+            text_color=theme.TEXT_PRIMARY,
+            command=lambda _v: self._update_telemetry_pill(),
+        ).grid(row=1, column=1, sticky="ew", padx=(6, 0))
+
+        # Margen exterior
+        pad_hdr = customtkinter.CTkFrame(parent, fg_color="transparent")
+        pad_hdr.pack(fill="x")
+        customtkinter.CTkLabel(
+            pad_hdr, text="Margen exterior", font=self.fonts.font("label"), text_color=theme.TEXT_SECONDARY
+        ).pack(side="left")
+        self.pad_val_lbl = customtkinter.CTkLabel(
+            pad_hdr, text="40 px", font=self.fonts.font("mono_bold"), text_color=theme.TEXT_ACCENT
         )
-        res_menu.grid(row=1, column=0, sticky="ew", padx=2, pady=2)
+        self.pad_val_lbl.pack(side="right")
 
-        pad_lbl = customtkinter.CTkLabel(export_cfg_grid, text="Padding (Margen px):", font=("Hanken Grotesk", 11))
-        pad_lbl.grid(row=0, column=1, sticky="w")
         pad_slider = customtkinter.CTkSlider(
-            export_cfg_grid, from_=0, to=80, variable=self.canvas_padding_px,
-            button_color="#00f0ff", button_hover_color="#00dbe9", command=lambda val: self._on_setting_changed()
+            parent,
+            from_=0,
+            to=80,
+            number_of_steps=16,
+            variable=self.canvas_padding_px,
+            progress_color=theme.AZURE,
+            button_color=theme.AZURE,
+            button_hover_color=theme.AZURE_HOVER,
+            command=self._on_padding_moved,
         )
-        pad_slider.grid(row=1, column=1, sticky="ew", padx=2, pady=2)
+        pad_slider.pack(fill="x", pady=(4, 10))
 
-        # Damage recovery (Nivel de Corrección de Errores)
-        ec_lbl = customtkinter.CTkLabel(
-            studio_frame, text="Damage recovery (Nivel de error):", font=("Hanken Grotesk", 11, "bold")
+        # Corrección de errores (segmentado custom accesible)
+        customtkinter.CTkLabel(
+            parent,
+            text="Corrección de errores",
+            font=self.fonts.font("label"),
+            text_color=theme.TEXT_SECONDARY,
+        ).pack(anchor="w", pady=(0, 4))
+
+        ec_bar = customtkinter.CTkFrame(
+            parent,
+            fg_color=theme.BG_INPUT,
+            corner_radius=theme.RADIUS_CONTROL,
+            border_width=1,
+            border_color=theme.BORDER_SUBTLE,
         )
-        ec_lbl.pack(anchor="w", padx=12, pady=(4, 2))
+        ec_bar.pack(fill="x")
 
-        ec_seg = customtkinter.CTkSegmentedButton(
-            studio_frame, values=["L (7%)", "M (15%)", "Q (25%)", "H (30%)"],
-            variable=self.error_correction, selected_color="#00f0ff", selected_hover_color="#00dbe9",
-            unselected_color="#282a2e", command=lambda val: self._on_setting_changed_ec(val)
-        )
-        ec_seg.pack(fill="x", padx=12, pady=(0, 16))
+        self.ec_btns = {}
+        for col, ec_opt in enumerate(theme.ERROR_CORRECTION_OPTIONS):
+            ec_bar.grid_columnconfigure(col, weight=1)
+            btn = customtkinter.CTkButton(
+                ec_bar,
+                text=ec_opt,
+                font=self.fonts.font("mono_bold"),
+                height=32,
+                corner_radius=theme.RADIUS_CONTROL - 1,
+                fg_color="transparent",
+                hover_color=theme.BG_CONTROL_HOVER,
+                text_color=theme.TEXT_PRIMARY,
+                command=lambda val=ec_opt: self._set_error_correction(val),
+            )
+            btn.grid(row=0, column=col, padx=3, pady=3, sticky="ew")
+            self.ec_btns[ec_opt] = btn
+        self._refresh_ec_buttons()
 
+    # -----------------------------------------------------------------
+    # PANEL DERECHO: VISTA PREVIA, TELEMETRÍA, TOAST Y EXPORTACIÓN
+    # -----------------------------------------------------------------
     def _build_preview_panel(self):
-        """Construye el panel derecho con la vista previa en vivo y exportación"""
-        self.preview_panel = customtkinter.CTkFrame(self, corner_radius=12, fg_color="#16191e")
-        self.preview_panel.grid(row=0, column=1, sticky="nsew", padx=(8, 16), pady=16)
-
-        # Titulo Vista Previa
-        prev_title = customtkinter.CTkLabel(
-            self.preview_panel, text="LIVE PREVIEW", font=("Geist", 12, "bold"), text_color="#00f0ff"
+        self.preview_panel = customtkinter.CTkFrame(
+            self,
+            corner_radius=theme.RADIUS_PANEL,
+            fg_color=theme.BG_PANEL,
+            border_width=1,
+            border_color=theme.BORDER_SUBTLE,
         )
-        prev_title.pack(anchor="w", padx=16, pady=(16, 4))
+        self.preview_panel.grid(row=1, column=1, sticky="nsew", padx=(8, 16), pady=(0, 14))
 
-        # Canvas Contenedor de la Imagen QR
-        self.qr_card = customtkinter.CTkFrame(self.preview_panel, fg_color="#1e2024", corner_radius=12)
-        self.qr_card.pack(fill="both", expand=True, padx=16, pady=8)
+        # Cabecera de vista previa + píldora técnica
+        prev_hdr = customtkinter.CTkFrame(self.preview_panel, fg_color="transparent")
+        prev_hdr.pack(fill="x", padx=16, pady=(14, 8))
+
+        customtkinter.CTkLabel(
+            prev_hdr,
+            text="VISTA PREVIA",
+            font=self.fonts.font("section"),
+            text_color=theme.TEXT_PRIMARY,
+        ).pack(side="left")
+
+        self.telemetry_pill = customtkinter.CTkLabel(
+            prev_hdr,
+            text="URL · 1200px · EC H",
+            font=self.fonts.font("mono"),
+            text_color=theme.TEXT_SECONDARY,
+            fg_color=theme.BG_CARD,
+            corner_radius=theme.RADIUS_CONTROL,
+            padx=10,
+            pady=4,
+        )
+        self.telemetry_pill.pack(side="right")
+
+        # Tarjeta de escenario del QR / estado vacío
+        self.qr_card = customtkinter.CTkFrame(
+            self.preview_panel,
+            fg_color=theme.BG_CARD,
+            corner_radius=theme.RADIUS_CARD,
+            border_width=1,
+            border_color=theme.BORDER_SUBTLE,
+        )
+        self.qr_card.pack(fill="both", expand=True, padx=16, pady=(0, 10))
 
         self.qr_image_label = customtkinter.CTkLabel(self.qr_card, text="")
-        self.qr_image_label.pack(expand=True, padx=20, pady=20)
 
-        # Indicador de Escanabilidad y Contraste
-        self.contrast_badge = customtkinter.CTkLabel(
-            self.preview_panel, text="🟢 Excelente Escanabilidad (Contraste 21.0:1)",
-            font=("Hanken Grotesk", 11, "bold"), text_color="#a7ffb3", fg_color="#1e2024", corner_radius=6, height=28
+        # Estado vacío / validación amigable
+        self.empty_state_frame = customtkinter.CTkFrame(self.qr_card, fg_color="transparent")
+        customtkinter.CTkLabel(
+            self.empty_state_frame,
+            text="",
+            image=self.icons.get("url", "muted", 32),
+        ).pack(pady=(0, 8))
+        self.empty_title_lbl = customtkinter.CTkLabel(
+            self.empty_state_frame,
+            text="Ingresa contenido para generar tu QR",
+            font=self.fonts.font("subtitle"),
+            text_color=theme.TEXT_PRIMARY,
         )
-        self.contrast_badge.pack(fill="x", padx=16, pady=(0, 12))
+        self.empty_title_lbl.pack(pady=(0, 4))
+        self.empty_desc_lbl = customtkinter.CTkLabel(
+            self.empty_state_frame,
+            text="Completa los campos del tipo seleccionado o carga un ejemplo rápido.",
+            font=self.fonts.font("caption"),
+            text_color=theme.TEXT_SECONDARY,
+            wraplength=280,
+            justify="center",
+        )
+        self.empty_desc_lbl.pack(pady=(0, 12))
+        self.empty_sample_btn = customtkinter.CTkButton(
+            self.empty_state_frame,
+            text="Cargar ejemplo",
+            image=self.icons.get("spark", "accent", 15),
+            compound="left",
+            font=self.fonts.font("label"),
+            height=theme.CONTROL_HEIGHT,
+            corner_radius=theme.RADIUS_CONTROL,
+            fg_color=theme.AZURE,
+            hover_color=theme.AZURE_HOVER,
+            text_color=theme.TEXT_ON_ACCENT,
+            command=self._load_sample_for_current_tab,
+        )
+        self.empty_sample_btn.pack()
 
-        # Panel de Acciones Rápidas
+        # Indicador WCAG de 3 niveles (icono + texto + ratio)
+        self.contrast_badge = customtkinter.CTkFrame(
+            self.preview_panel,
+            fg_color=theme.STATUS_OK_BG,
+            corner_radius=theme.RADIUS_CONTROL,
+            border_width=1,
+            border_color=theme.STATUS_OK_BORDER,
+            height=36,
+        )
+        self.contrast_badge.pack(fill="x", padx=16, pady=(0, 8))
+        self.contrast_badge.pack_propagate(False)
+
+        self.contrast_icon_lbl = customtkinter.CTkLabel(
+            self.contrast_badge,
+            text="",
+            image=self.icons.get("check", "ok", 16),
+        )
+        self.contrast_icon_lbl.pack(side="left", padx=(10, 6))
+
+        self.contrast_text_lbl = customtkinter.CTkLabel(
+            self.contrast_badge,
+            text="Contraste óptimo",
+            font=self.fonts.font("label"),
+            text_color=theme.STATUS_OK_TEXT,
+        )
+        self.contrast_text_lbl.pack(side="left")
+
+        self.contrast_ratio_lbl = customtkinter.CTkLabel(
+            self.contrast_badge,
+            text="17.7:1",
+            font=self.fonts.font("mono_bold"),
+            text_color=theme.STATUS_OK_TEXT,
+        )
+        self.contrast_ratio_lbl.pack(side="right", padx=(6, 10))
+
+        # Barra Toast inline no bloqueante (oculta hasta que haya evento)
+        self.toast_frame = customtkinter.CTkFrame(
+            self.preview_panel,
+            fg_color=theme.BG_CARD,
+            corner_radius=theme.RADIUS_CONTROL,
+            border_width=1,
+            border_color=theme.BORDER_SUBTLE,
+        )
+        self.toast_icon_lbl = customtkinter.CTkLabel(self.toast_frame, text="")
+        self.toast_icon_lbl.pack(side="left", padx=(10, 6), pady=6)
+        self.toast_msg_lbl = customtkinter.CTkLabel(
+            self.toast_frame,
+            text="",
+            font=self.fonts.font("caption"),
+            text_color=theme.TEXT_PRIMARY,
+            wraplength=290,
+            justify="left",
+        )
+        self.toast_msg_lbl.pack(side="left", fill="x", expand=True, padx=(0, 10), pady=6)
+
+        # Botones de acción y exportación
         actions_frame = customtkinter.CTkFrame(self.preview_panel, fg_color="transparent")
-        actions_frame.pack(fill="x", padx=16, pady=(0, 16))
+        actions_frame.pack(fill="x", padx=16, pady=(4, 8))
 
-        copy_btn = customtkinter.CTkButton(
-            actions_frame, text="📋 Copiar al Portapapeles", font=("Hanken Grotesk", 12, "bold"),
-            height=40, fg_color="#282a2e", hover_color="#006970", text_color="#e2e2e8",
-            command=self._copy_to_clipboard_action
+        self.copy_btn = customtkinter.CTkButton(
+            actions_frame,
+            text="Copiar imagen",
+            image=self.icons.get("copy", "surface", 16),
+            compound="left",
+            font=self.fonts.font("body_bold"),
+            height=theme.CTA_HEIGHT,
+            corner_radius=theme.RADIUS_CONTROL,
+            fg_color=theme.BG_CONTROL,
+            hover_color=theme.BG_CONTROL_HOVER,
+            text_color=theme.TEXT_PRIMARY,
+            command=self._copy_to_clipboard_action,
         )
-        copy_btn.pack(fill="x", pady=(0, 8))
+        self.copy_btn.pack(fill="x", pady=(0, 8))
 
         export_grid = customtkinter.CTkFrame(actions_frame, fg_color="transparent")
         export_grid.pack(fill="x")
         export_grid.grid_columnconfigure(0, weight=2)
         export_grid.grid_columnconfigure(1, weight=3)
 
-        fmt_menu = customtkinter.CTkOptionMenu(
-            export_grid, values=["PNG", "SVG", "PDF", "JPEG"], variable=self.export_format,
-            height=40, fg_color="#282a2e", button_color="#333539"
+        self.fmt_menu = customtkinter.CTkOptionMenu(
+            export_grid,
+            values=["PNG", "SVG", "PDF", "JPEG"],
+            variable=self.export_format,
+            height=theme.CTA_HEIGHT,
+            corner_radius=theme.RADIUS_CONTROL,
+            font=self.fonts.font("mono_bold"),
+            fg_color=theme.BG_INPUT,
+            button_color=theme.BG_CONTROL,
+            button_hover_color=theme.BG_CONTROL_HOVER,
+            text_color=theme.TEXT_PRIMARY,
+            command=lambda _v: self._on_export_format_changed(),
         )
-        fmt_menu.grid(row=0, column=0, padx=(0, 4), sticky="ew")
+        self.fmt_menu.grid(row=0, column=0, padx=(0, 6), sticky="ew")
 
-        save_btn = customtkinter.CTkButton(
-            export_grid, text="💾 Guardar QR", font=("Hanken Grotesk", 13, "bold"),
-            height=40, fg_color="#00f0ff", hover_color="#00dbe9", text_color="#002022",
-            command=self._save_qr_action
+        self.save_btn = customtkinter.CTkButton(
+            export_grid,
+            text="Guardar QR",
+            image=self.icons.get("download", "accent", 16),
+            compound="left",
+            font=self.fonts.font("body_bold"),
+            height=theme.CTA_HEIGHT,
+            corner_radius=theme.RADIUS_CONTROL,
+            fg_color=theme.AZURE,
+            hover_color=theme.AZURE_HOVER,
+            text_color=theme.TEXT_ON_ACCENT,
+            command=self._save_qr_action,
         )
-        save_btn.grid(row=0, column=1, padx=(4, 0), sticky="ew")
+        self.save_btn.grid(row=0, column=1, padx=(6, 0), sticky="ew")
+
+        # Pie editorial normativo (Manual §01)
+        footer_lbl = customtkinter.CTkLabel(
+            self.preview_panel,
+            text="Erick David Mejía Pérez · NightRaven",
+            font=self.fonts.font("caption"),
+            text_color=theme.TEXT_MUTED,
+        )
+        footer_lbl.pack(pady=(2, 12))
 
     # -----------------------------------------------------------------
-    # CONTROL DE PESTAÑAS Y FORMULARIO DINÁMICO
+    # FORMULARIOS DINÁMICOS DE PAYLOAD
     # -----------------------------------------------------------------
-    def _switch_payload_tab(self, payload_type):
+    def _switch_payload_tab(self, payload_type: str):
         self.current_payload_type = payload_type
+        self.form_entries = {}
+        self.form_sec = None
 
-        # Actualizar resaltado de botones
-        for pt, btn in self.payload_btn_dict.items():
+        for _disp, pt, icon_name in PAYLOAD_CATALOG:
+            btn = self.payload_btn_dict[pt]
             if pt == payload_type:
-                btn.configure(fg_color="#00f0ff", text_color="#002022")
+                btn.configure(
+                    fg_color=theme.AZURE,
+                    hover_color=theme.AZURE_HOVER,
+                    text_color=theme.TEXT_ON_ACCENT,
+                    image=self.icons.get(icon_name, "accent", 15),
+                )
             else:
-                btn.configure(fg_color="#282a2e", text_color="#e2e2e8")
+                btn.configure(
+                    fg_color=theme.BG_CONTROL,
+                    hover_color=theme.BG_CONTROL_HOVER,
+                    text_color=theme.TEXT_PRIMARY,
+                    image=self.icons.get(icon_name, "surface", 15),
+                )
 
-        # Limpiar formulario anterior
         for widget in self.payload_form_frame.winfo_children():
             widget.destroy()
 
-        # Generar campos según el tipo
         if payload_type == "URL":
-            self._add_form_entry("URL del sitio web:", "url", "https://ejemplo.com")
+            self._add_form_entry("URL del sitio web", "url", "https://ejemplo.com")
         elif payload_type == "WhatsApp":
-            self._add_form_entry("Número de teléfono (con código país):", "phone", "+5215512345678")
-            self._add_form_textbox("Mensaje predeterminado:", "message", "¡Hola! Quisiera más información.")
+            self._add_form_entry("Número de teléfono (con código de país)", "phone", "+5215512345678")
+            self._add_form_textbox("Mensaje predeterminado (opcional)", "message", "Hola, quisiera más información.")
         elif payload_type == "Wi-Fi":
-            self._add_form_entry("Nombre de la red (SSID):", "ssid", "MiRedWiFi")
-            self._add_form_entry("Contraseña:", "password", "ClaveSecreta123", show="*")
+            self._add_form_entry("Nombre de la red (SSID)", "ssid", "MiRedWiFi")
+            self._add_wifi_password_field()
+            wifi_opts = customtkinter.CTkFrame(self.payload_form_frame, fg_color="transparent")
+            wifi_opts.pack(fill="x", padx=12, pady=(2, 10))
+            wifi_opts.grid_columnconfigure(0, weight=1)
             self.form_sec = customtkinter.CTkOptionMenu(
-                self.payload_form_frame, values=["WPA/WPA2", "WEP", "Sin Clave (Ninguna)"],
-                command=lambda val: self._render_qr_preview()
+                wifi_opts,
+                values=list(theme.WIFI_SECURITY_MAP.keys()),
+                height=theme.CONTROL_HEIGHT,
+                corner_radius=theme.RADIUS_CONTROL,
+                font=self.fonts.font("body"),
+                fg_color=theme.BG_INPUT,
+                button_color=theme.BG_CONTROL,
+                button_hover_color=theme.BG_CONTROL_HOVER,
+                text_color=theme.TEXT_PRIMARY,
+                command=lambda _v: self._on_wifi_security_changed(),
             )
-            self.form_sec.pack(fill="x", padx=12, pady=4)
+            self.form_sec.grid(row=0, column=0, sticky="ew", padx=(0, 10))
+            self.wifi_hidden_var.set(False)
+            hidden_chk = customtkinter.CTkCheckBox(
+                wifi_opts,
+                text="Red oculta",
+                variable=self.wifi_hidden_var,
+                font=self.fonts.font("body"),
+                text_color=theme.TEXT_PRIMARY,
+                fg_color=theme.AZURE,
+                hover_color=theme.AZURE_HOVER,
+                command=self._render_qr_preview,
+            )
+            hidden_chk.grid(row=0, column=1, sticky="e")
         elif payload_type == "vCard":
-            self._add_form_entry("Nombre:", "first_name", "Juan")
-            self._add_form_entry("Apellido:", "last_name", "Pérez")
-            self._add_form_entry("Empresa / Organización:", "org", "Empresa S.A.")
-            self._add_form_entry("Teléfono Móvil:", "phone", "+5215512345678")
-            self._add_form_entry("Correo Electrónico:", "email", "juan@empresa.com")
+            grid = customtkinter.CTkFrame(self.payload_form_frame, fg_color="transparent")
+            grid.pack(fill="x", padx=12, pady=(8, 4))
+            grid.grid_columnconfigure((0, 1), weight=1)
+            self._add_grid_entry(grid, "Nombre", "first_name", "Ana", 0, 0)
+            self._add_grid_entry(grid, "Apellido", "last_name", "López", 0, 1)
+            self._add_grid_entry(grid, "Organización", "org", "Estudio Ejemplo", 2, 0)
+            self._add_grid_entry(grid, "Teléfono móvil", "phone", "+5215512345678", 2, 1)
+            self._add_grid_entry(grid, "Correo electrónico", "email", "contacto@ejemplo.com", 4, 0)
+            self._add_grid_entry(grid, "Sitio web (opcional)", "url", "https://ejemplo.com", 4, 1)
+            customtkinter.CTkFrame(self.payload_form_frame, height=6, fg_color="transparent").pack()
         elif payload_type == "Email":
-            self._add_form_entry("Destinatario:", "to", "contacto@empresa.com")
-            self._add_form_entry("Asunto:", "subject", "Consulta sobre servicios")
-            self._add_form_textbox("Mensaje:", "body", "Hola, me gustaría recibir cotización...")
+            self._add_form_entry("Destinatario", "to", "contacto@ejemplo.com")
+            self._add_form_entry("Asunto (opcional)", "subject", "Consulta sobre servicios")
+            self._add_form_textbox("Mensaje (opcional)", "body", "Hola, me gustaría recibir más información.")
         elif payload_type == "SMS":
-            self._add_form_entry("Número de teléfono:", "phone", "+5215512345678")
-            self._add_form_textbox("Mensaje SMS:", "message", "Hola!")
+            self._add_form_entry("Número de teléfono", "phone", "+5215512345678")
+            self._add_form_textbox("Mensaje SMS (opcional)", "message", "Hola.")
         elif payload_type == "Phone":
-            self._add_form_entry("Número de teléfono:", "phone", "+5215512345678")
+            self._add_form_entry("Número de teléfono", "phone", "+5215512345678")
         elif payload_type == "Geo":
-            self._add_form_entry("Latitud:", "lat", "19.432608")
-            self._add_form_entry("Longitud:", "lng", "-99.133209")
+            geo_grid = customtkinter.CTkFrame(self.payload_form_frame, fg_color="transparent")
+            geo_grid.pack(fill="x", padx=12, pady=(8, 10))
+            geo_grid.grid_columnconfigure((0, 1), weight=1)
+            self._add_grid_entry(geo_grid, "Latitud (-90 a 90)", "lat", "19.432608", 0, 0)
+            self._add_grid_entry(geo_grid, "Longitud (-180 a 180)", "lng", "-99.133209", 0, 1)
         elif payload_type == "Text":
-            self._add_form_textbox("Texto libre:", "text", "Escribe cualquier información aquí...")
+            self._add_form_textbox("Texto libre", "text", "Escribe cualquier nota o mensaje aquí...", height=96)
         elif payload_type == "Calendar":
-            self._add_form_entry("Título del evento:", "title", "Reunión de Proyecto")
-            self._add_form_entry("Ubicación:", "location", "Oficina Central")
-            self._add_form_entry("Inicio (YYYY-MM-DD THH:MM):", "start", "2026-09-01T10:00")
-            self._add_form_entry("Fin (YYYY-MM-DD THH:MM):", "end", "2026-09-01T11:00")
+            cal_grid = customtkinter.CTkFrame(self.payload_form_frame, fg_color="transparent")
+            cal_grid.pack(fill="x", padx=12, pady=(8, 10))
+            cal_grid.grid_columnconfigure((0, 1), weight=1)
+            self._add_grid_entry(cal_grid, "Título del evento", "title", "Revisión de Proyecto", 0, 0)
+            self._add_grid_entry(cal_grid, "Ubicación (opcional)", "location", "Sala Principal", 0, 1)
+            self._add_grid_entry(cal_grid, "Inicio (YYYY-MM-DDTHH:MM)", "start", "2026-11-15T10:00", 2, 0)
+            self._add_grid_entry(cal_grid, "Fin (YYYY-MM-DDTHH:MM)", "end", "2026-11-15T11:00", 2, 1)
         elif payload_type == "Bitcoin":
-            self._add_form_entry("Dirección Wallet Bitcoin:", "address", "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa")
-            self._add_form_entry("Monto (BTC):", "amount", "0.005")
+            self._add_form_entry("Dirección Bitcoin", "address", "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa")
+            btc_grid = customtkinter.CTkFrame(self.payload_form_frame, fg_color="transparent")
+            btc_grid.pack(fill="x", padx=12, pady=(0, 10))
+            btc_grid.grid_columnconfigure((0, 1), weight=1)
+            self._add_grid_entry(btc_grid, "Monto BTC (opcional)", "amount", "0.005", 0, 0)
+            self._add_grid_entry(btc_grid, "Etiqueta (opcional)", "label", "Donación", 0, 1)
         elif payload_type == "Bulk":
-            lbl = customtkinter.CTkLabel(self.payload_form_frame, text="Ingresa un ítem por línea (URLs o texto):", font=("Hanken Grotesk", 11, "bold"))
-            lbl.pack(anchor="w", padx=12, pady=(8, 2))
-            self.form_entries = {}
-            txt_box = customtkinter.CTkTextbox(self.payload_form_frame, height=100)
-            txt_box.insert("1.0", "https://ejemplo.com/1\nhttps://ejemplo.com/2\nhttps://ejemplo.com/3")
-            txt_box.pack(fill="x", padx=12, pady=4)
-            self.form_entries["bulk_text"] = txt_box
-            txt_box.bind("<KeyRelease>", lambda e: self._render_qr_preview())
+            hdr = customtkinter.CTkFrame(self.payload_form_frame, fg_color="transparent")
+            hdr.pack(fill="x", padx=12, pady=(10, 4))
+            customtkinter.CTkLabel(
+                hdr,
+                text="Un elemento por línea (URLs o texto)",
+                font=self.fonts.font("label"),
+                text_color=theme.TEXT_SECONDARY,
+            ).pack(side="left")
 
+            self.bulk_count_lbl = customtkinter.CTkLabel(
+                hdr,
+                text="0 elementos",
+                font=self.fonts.font("mono_bold"),
+                text_color=theme.TEXT_ACCENT,
+            )
+            self.bulk_count_lbl.pack(side="right", padx=(8, 0))
+
+            import_btn = customtkinter.CTkButton(
+                hdr,
+                text="Importar TXT / CSV",
+                image=self.icons.get("file_import", "surface", 14),
+                compound="left",
+                font=self.fonts.font("label"),
+                height=28,
+                corner_radius=theme.RADIUS_CONTROL,
+                fg_color=theme.BG_CONTROL,
+                hover_color=theme.BG_CONTROL_HOVER,
+                text_color=theme.TEXT_PRIMARY,
+                command=self._import_bulk_file,
+            )
+            import_btn.pack(side="right")
+
+            txt_box = customtkinter.CTkTextbox(
+                self.payload_form_frame,
+                height=104,
+                corner_radius=theme.RADIUS_CONTROL,
+                border_width=1,
+                border_color=theme.BORDER_STRONG,
+                fg_color=theme.BG_INPUT,
+                text_color=theme.TEXT_PRIMARY,
+                font=self.fonts.font("mono"),
+            )
+            txt_box.pack(fill="x", padx=12, pady=(0, 10))
+            txt_box.bind("<KeyRelease>", lambda _e: self._on_bulk_text_changed())
+            self.form_entries["bulk_text"] = txt_box
+
+        self._refresh_contextual_states()
+        self._update_telemetry_pill()
         self._render_qr_preview()
 
-    def _add_form_entry(self, label_txt, key, placeholder="", show=None):
-        if not hasattr(self, "form_entries"):
-            self.form_entries = {}
-        lbl = customtkinter.CTkLabel(self.payload_form_frame, text=label_txt, font=("Hanken Grotesk", 11, "bold"))
-        lbl.pack(anchor="w", padx=12, pady=(6, 2))
-        entry = customtkinter.CTkEntry(self.payload_form_frame, placeholder_text=placeholder, show=show)
-        entry.pack(fill="x", padx=12, pady=(0, 4))
-        entry.insert(0, placeholder)
-        entry.bind("<KeyRelease>", lambda e: self._render_qr_preview())
+    def _add_form_entry(self, label_txt: str, key: str, placeholder: str = ""):
+        lbl = customtkinter.CTkLabel(
+            self.payload_form_frame,
+            text=label_txt,
+            font=self.fonts.font("label"),
+            text_color=theme.TEXT_SECONDARY,
+        )
+        lbl.pack(anchor="w", padx=12, pady=(10, 4))
+        entry = customtkinter.CTkEntry(
+            self.payload_form_frame,
+            placeholder_text=placeholder,
+            height=theme.CONTROL_HEIGHT,
+            corner_radius=theme.RADIUS_CONTROL,
+            font=self.fonts.font("body"),
+            fg_color=theme.BG_INPUT,
+            border_color=theme.BORDER_STRONG,
+            text_color=theme.TEXT_PRIMARY,
+        )
+        entry.pack(fill="x", padx=12, pady=(0, 10))
+        entry.bind("<KeyRelease>", lambda _e: self._schedule_render_preview())
         self.form_entries[key] = entry
 
-    def _add_form_textbox(self, label_txt, key, placeholder=""):
-        if not hasattr(self, "form_entries"):
-            self.form_entries = {}
-        lbl = customtkinter.CTkLabel(self.payload_form_frame, text=label_txt, font=("Hanken Grotesk", 11, "bold"))
-        lbl.pack(anchor="w", padx=12, pady=(6, 2))
-        txt = customtkinter.CTkTextbox(self.payload_form_frame, height=60)
-        txt.insert("1.0", placeholder)
-        txt.pack(fill="x", padx=12, pady=(0, 4))
-        txt.bind("<KeyRelease>", lambda e: self._render_qr_preview())
+    def _add_grid_entry(self, parent, label_txt: str, key: str, placeholder: str, row: int, col: int):
+        padx = (0, 6) if col == 0 else (6, 0)
+        lbl = customtkinter.CTkLabel(
+            parent,
+            text=label_txt,
+            font=self.fonts.font("label"),
+            text_color=theme.TEXT_SECONDARY,
+        )
+        lbl.grid(row=row, column=col, sticky="w", padx=padx, pady=(2, 3))
+        entry = customtkinter.CTkEntry(
+            parent,
+            placeholder_text=placeholder,
+            height=theme.CONTROL_HEIGHT,
+            corner_radius=theme.RADIUS_CONTROL,
+            font=self.fonts.font("body"),
+            fg_color=theme.BG_INPUT,
+            border_color=theme.BORDER_STRONG,
+            text_color=theme.TEXT_PRIMARY,
+        )
+        entry.grid(row=row + 1, column=col, sticky="ew", padx=padx, pady=(0, 6))
+        entry.bind("<KeyRelease>", lambda _e: self._schedule_render_preview())
+        self.form_entries[key] = entry
+
+    def _add_form_textbox(self, label_txt: str, key: str, placeholder: str = "", height: int = 68):
+        lbl = customtkinter.CTkLabel(
+            self.payload_form_frame,
+            text=label_txt,
+            font=self.fonts.font("label"),
+            text_color=theme.TEXT_SECONDARY,
+        )
+        lbl.pack(anchor="w", padx=12, pady=(4, 4))
+        txt = customtkinter.CTkTextbox(
+            self.payload_form_frame,
+            height=height,
+            corner_radius=theme.RADIUS_CONTROL,
+            border_width=1,
+            border_color=theme.BORDER_STRONG,
+            fg_color=theme.BG_INPUT,
+            text_color=theme.TEXT_PRIMARY,
+            font=self.fonts.font("body"),
+        )
+        txt.pack(fill="x", padx=12, pady=(0, 10))
+        txt.bind("<KeyRelease>", lambda _e: self._schedule_render_preview())
         self.form_entries[key] = txt
 
-    # -----------------------------------------------------------------
-    # LÓGICA DE RENDERIZADO Y PRESET
-    # -----------------------------------------------------------------
-    def _get_current_payload_string(self) -> str:
-        """Extrae la cadena formateada de la pestaña activa"""
-        pt = self.current_payload_type
-        fe = getattr(self, "form_entries", {})
+    def _add_wifi_password_field(self):
+        customtkinter.CTkLabel(
+            self.payload_form_frame,
+            text="Contraseña",
+            font=self.fonts.font("label"),
+            text_color=theme.TEXT_SECONDARY,
+        ).pack(anchor="w", padx=12, pady=(0, 4))
 
-        def get_val(key):
-            widget = fe.get(key)
-            if not widget: return ""
-            if isinstance(widget, customtkinter.CTkTextbox):
-                return widget.get("1.0", "end-1c").strip()
-            return widget.get().strip()
+        pw_row = customtkinter.CTkFrame(self.payload_form_frame, fg_color="transparent")
+        pw_row.pack(fill="x", padx=12, pady=(0, 8))
+        pw_row.grid_columnconfigure(0, weight=1)
 
-        if pt == "URL": return payloads.format_url(get_val("url"))
-        if pt == "WhatsApp": return payloads.format_whatsapp(get_val("phone"), get_val("message"))
-        if pt == "Wi-Fi":
-            sec = getattr(self, "form_sec", None)
-            sec_val = sec.get() if sec else "WPA"
-            return payloads.format_wifi(get_val("ssid"), get_val("password"), sec_val)
-        if pt == "vCard": return payloads.format_vcard(get_val("first_name"), get_val("last_name"), get_val("org"), get_val("phone"), get_val("email"))
-        if pt == "Email": return payloads.format_email(get_val("to"), get_val("subject"), get_val("body"))
-        if pt == "SMS": return payloads.format_sms(get_val("phone"), get_val("message"))
-        if pt == "Phone": return payloads.format_phone(get_val("phone"))
-        if pt == "Geo": return payloads.format_geo(get_val("lat"), get_val("lng"))
-        if pt == "Text": return payloads.format_text(get_val("text"))
-        if pt == "Calendar": return payloads.format_vcalendar(get_val("title"), get_val("location"), get_val("start"), get_val("end"))
-        if pt == "Bitcoin": return payloads.format_bitcoin(get_val("address"), get_val("amount"))
-        if pt == "Bulk":
-            lines = get_val("bulk_text").split("\n")
-            return lines[0] if lines else "https://homielab.com"
-        return "https://homielab.com"
+        self._wifi_pw_visible = False
+        pw_entry = customtkinter.CTkEntry(
+            pw_row,
+            placeholder_text="Clave de acceso",
+            height=theme.CONTROL_HEIGHT,
+            corner_radius=theme.RADIUS_CONTROL,
+            font=self.fonts.font("body"),
+            fg_color=theme.BG_INPUT,
+            border_color=theme.BORDER_STRONG,
+            text_color=theme.TEXT_PRIMARY,
+        )
+        pw_entry.grid(row=0, column=0, sticky="ew", padx=(0, 6))
+        pw_entry.bind("<KeyRelease>", lambda _e: self._on_wifi_pw_keyrelease())
+        self.form_entries["password"] = pw_entry
 
-    def _render_qr_preview(self):
-        """Genera el QR y actualiza la vista previa"""
-        data_str = self._get_current_payload_string()
-        ec_val = self.error_correction.get().split()[0] # Extraer L, M, Q o H
+        self.wifi_pw_toggle_btn = customtkinter.CTkButton(
+            pw_row,
+            text="",
+            image=self.icons.get("eye", "surface", 16),
+            width=40,
+            height=theme.CONTROL_HEIGHT,
+            corner_radius=theme.RADIUS_CONTROL,
+            fg_color=theme.BG_CONTROL,
+            hover_color=theme.BG_CONTROL_HOVER,
+            command=self._toggle_wifi_password_visibility,
+        )
+        self.wifi_pw_toggle_btn.grid(row=0, column=1)
+
+    def _on_wifi_pw_keyrelease(self):
+        pw_entry = self.form_entries.get("password")
+        if pw_entry:
+            has_text = bool(pw_entry.get())
+            desired_show = "" if (self._wifi_pw_visible or not has_text) else "*"
+            if pw_entry.cget("show") != desired_show:
+                pw_entry.configure(show=desired_show)
+        self._schedule_render_preview()
+
+    def _toggle_wifi_password_visibility(self):
+        self._wifi_pw_visible = not self._wifi_pw_visible
+        pw_entry = self.form_entries.get("password")
+        if pw_entry:
+            has_text = bool(pw_entry.get())
+            pw_entry.configure(show="" if (self._wifi_pw_visible or not has_text) else "*")
+        icon_name = "eye_off" if self._wifi_pw_visible else "eye"
+        self.wifi_pw_toggle_btn.configure(image=self.icons.get(icon_name, "surface", 16))
+
+    def _on_wifi_security_changed(self):
+        pw_entry = self.form_entries.get("password")
+        if self.form_sec and pw_entry:
+            sec_code = theme.WIFI_SECURITY_MAP.get(self.form_sec.get(), "WPA")
+            if sec_code == "NOPASS":
+                pw_entry.configure(state="disabled", fg_color=theme.BG_DISABLED)
+            else:
+                pw_entry.configure(state="normal", fg_color=theme.BG_INPUT)
+        self._render_qr_preview()
+
+    def _on_bulk_text_changed(self):
+        self._refresh_contextual_states()
+        self._schedule_render_preview()
+
+    def _import_bulk_file(self):
+        path = filedialog.askopenfilename(
+            title="Importar lista de elementos (TXT o CSV)",
+            filetypes=[("Texto o CSV", "*.txt *.csv"), ("Todos los archivos", "*.*")],
+        )
+        if not path:
+            return
         try:
-            res_px = int(self.target_resolution.get().replace("px", ""))
-        except Exception:
-            res_px = 1200
+            items = []
+            with open(path, "r", encoding="utf-8-sig") as fh:
+                if path.lower().endswith(".csv"):
+                    reader = csv.reader(fh)
+                    for row in reader:
+                        if row and row[0].strip():
+                            items.append(row[0].strip())
+                else:
+                    for raw in fh:
+                        if raw.strip():
+                            items.append(raw.strip())
+            txt_widget = self.form_entries.get("bulk_text")
+            if txt_widget and items:
+                txt_widget.delete("1.0", "end")
+                txt_widget.insert("1.0", "\n".join(items))
+                self._on_bulk_text_changed()
+                self._show_toast(f"{len(items)} elementos importados correctamente.", level="ok")
+            elif not items:
+                self._show_toast("El archivo seleccionado no contiene líneas válidas.", level="warn")
+        except Exception as exc:
+            self._show_toast(f"No se pudo leer el archivo: {exc}", level="error")
 
+    def _load_sample_for_current_tab(self):
+        sample = SAMPLE_DATA.get(self.current_payload_type, {})
+        for key, val in sample.items():
+            if key == "sec" and self.form_sec:
+                self.form_sec.set(val)
+                self._on_wifi_security_changed()
+                continue
+            if key == "hidden":
+                self.wifi_hidden_var.set(bool(val))
+                continue
+            widget = self.form_entries.get(key)
+            if not widget:
+                continue
+            if isinstance(widget, customtkinter.CTkTextbox):
+                widget.delete("1.0", "end")
+                widget.insert("1.0", str(val))
+            else:
+                widget.configure(state="normal")
+                widget.delete(0, "end")
+                widget.insert(0, str(val))
+        if self.current_payload_type == "Wi-Fi":
+            self._on_wifi_pw_keyrelease()
+        self._refresh_contextual_states()
+        self._render_qr_preview()
+        self._show_toast("Datos de ejemplo cargados.", level="info")
+
+    # -----------------------------------------------------------------
+    # LÓGICA DE PAYLOAD, RENDERIZADO Y TELEMETRÍA
+    # -----------------------------------------------------------------
+    def _get_form_value(self, key: str) -> str:
+        widget = self.form_entries.get(key)
+        if not widget:
+            return ""
+        if isinstance(widget, customtkinter.CTkTextbox):
+            return widget.get("1.0", "end-1c").strip()
+        return widget.get().strip()
+
+    def _get_bulk_lines(self) -> list[str]:
+        raw = self._get_form_value("bulk_text")
+        return [ln.strip() for ln in raw.splitlines() if ln.strip()]
+
+    def _get_current_payload_state(self) -> tuple[str, str]:
+        """Retorna (payload_str, validation_error)."""
+        pt = self.current_payload_type
+        if pt == "URL":
+            return payloads.format_url(self._get_form_value("url")), ""
+        if pt == "WhatsApp":
+            return payloads.format_whatsapp(self._get_form_value("phone"), self._get_form_value("message")), ""
+        if pt == "Wi-Fi":
+            sec_label = self.form_sec.get() if self.form_sec else "WPA / WPA2"
+            sec_code = theme.WIFI_SECURITY_MAP.get(sec_label, "WPA")
+            return (
+                payloads.format_wifi(
+                    self._get_form_value("ssid"),
+                    self._get_form_value("password"),
+                    sec_code,
+                    hidden=self.wifi_hidden_var.get(),
+                ),
+                "",
+            )
+        if pt == "vCard":
+            return (
+                payloads.format_vcard(
+                    self._get_form_value("first_name"),
+                    self._get_form_value("last_name"),
+                    self._get_form_value("org"),
+                    self._get_form_value("phone"),
+                    self._get_form_value("email"),
+                    self._get_form_value("url"),
+                ),
+                "",
+            )
+        if pt == "Email":
+            return (
+                payloads.format_email(
+                    self._get_form_value("to"),
+                    self._get_form_value("subject"),
+                    self._get_form_value("body"),
+                ),
+                "",
+            )
+        if pt == "SMS":
+            return payloads.format_sms(self._get_form_value("phone"), self._get_form_value("message")), ""
+        if pt == "Phone":
+            return payloads.format_phone(self._get_form_value("phone")), ""
+        if pt == "Geo":
+            lat = self._get_form_value("lat")
+            lng = self._get_form_value("lng")
+            if not lat and not lng:
+                return "", ""
+            ok, err = payloads.validate_geo(lat, lng)
+            if not ok:
+                return "", err
+            return payloads.format_geo(lat, lng), ""
+        if pt == "Text":
+            return payloads.format_text(self._get_form_value("text")), ""
+        if pt == "Calendar":
+            return (
+                payloads.format_vcalendar(
+                    self._get_form_value("title"),
+                    self._get_form_value("location"),
+                    self._get_form_value("start"),
+                    self._get_form_value("end"),
+                ),
+                "",
+            )
+        if pt == "Bitcoin":
+            return (
+                payloads.format_bitcoin(
+                    self._get_form_value("address"),
+                    self._get_form_value("amount"),
+                    self._get_form_value("label"),
+                ),
+                "",
+            )
+        if pt == "Bulk":
+            lines = self._get_bulk_lines()
+            return (lines[0] if lines else ""), ""
+        return "", ""
+
+    def _build_render_kwargs(self, target_resolution: int | None) -> dict:
+        ec_code = theme.ERROR_CORRECTION_LABEL_TO_CODE.get(self.error_correction_label.get(), "H")
         top_txt = self.top_heading_text.get().strip() if self.use_top_heading.get() else ""
         bot_txt = self.bottom_caption_text.get().strip() if self.use_bottom_caption.get() else ""
+        return {
+            "logo_path": self.logo_path,
+            "back_color": self.back_color,
+            "module_color": self.module_color,
+            "finder_frame_color": self.finder_frame_color,
+            "finder_center_color": self.finder_center_color,
+            "logo_background_color": self.logo_background_color,
+            "module_shape": theme.MODULE_SHAPE_MAP.get(self.module_shape_label.get(), "square"),
+            "finder_frame_shape": theme.FINDER_FRAME_MAP.get(self.finder_frame_label.get(), "square"),
+            "finder_center_shape": theme.FINDER_CENTER_MAP.get(self.finder_center_label.get(), "square"),
+            "error_correction": ec_code,
+            "logo_ratio": self.logo_ratio.get(),
+            "logo_background_pad": self.logo_background_pad.get(),
+            "module_scale": self.module_scale.get(),
+            "card_corner_radius": self.card_corner_radius.get(),
+            "top_heading": top_txt,
+            "top_heading_color": self.top_heading_color,
+            "top_heading_size": self.top_heading_size.get(),
+            "bottom_caption": bot_txt,
+            "bottom_caption_color": self.bottom_caption_color,
+            "bottom_caption_size": self.bottom_caption_size.get(),
+            "font_family": theme.QR_FONT_MAP.get(self.qr_font_label.get(), "Sans-Serif"),
+            "target_resolution": target_resolution,
+            "canvas_padding_px": self.canvas_padding_px.get(),
+        }
 
-        self.current_qr_img = qrDinamico.makeQRDinamico(
-            data=data_str,
-            logo_path=self.logo_path,
-            back_color=self.back_color,
-            module_color=self.module_color,
-            finder_frame_color=self.finder_frame_color,
-            finder_center_color=self.finder_center_color,
-            logo_background_color=self.logo_background_color,
-            module_shape=self.module_shape.get(),
-            finder_frame_shape=self.finder_frame_shape.get(),
-            finder_center_shape=self.finder_center_shape.get(),
-            error_correction=ec_val,
-            logo_ratio=self.logo_ratio.get(),
-            logo_background_pad=self.logo_background_pad.get(),
-            module_scale=self.module_scale.get(),
-            card_corner_radius=self.card_corner_radius.get(),
-            top_heading=top_txt,
-            top_heading_color=self.top_heading_color,
-            top_heading_size=self.top_heading_size.get(),
-            bottom_caption=bot_txt,
-            bottom_caption_color=self.bottom_caption_color,
-            bottom_caption_size=self.bottom_caption_size.get(),
-            font_family=self.font_family.get(),
-            target_resolution=res_px,
-            canvas_padding_px=self.canvas_padding_px.get()
-        )
+    def _schedule_render_preview(self, delay_ms: int = 60):
+        if self._render_after_id is not None:
+            self.after_cancel(self._render_after_id)
+        self._render_after_id = self.after(delay_ms, self._render_qr_preview)
 
-        # Actualizar Vista Previa CTkImage usando BICUBIC para eliminar destellos/líneas de antialiasing
-        preview_pil = self.current_qr_img.resize((320, 320), Image.Resampling.BICUBIC)
-        ctk_qr = customtkinter.CTkImage(light_image=preview_pil, dark_image=preview_pil, size=(320, 320))
-        self.qr_image_label.configure(image=ctk_qr)
+    def _render_qr_preview(self):
+        self._render_after_id = None
+        data_str, validation_err = self._get_current_payload_state()
 
-        # Calcular contraste WCAG
+        if not validation_err and data_str:
+            try:
+                kwargs = self._build_render_kwargs(target_resolution=480)
+                self.current_qr_img = qrDinamico.makeQRDinamico(data=data_str, **kwargs)
+            except ValueError as exc:
+                validation_err = str(exc)
+                self.current_qr_img = None
+
+        if validation_err or not data_str or self.current_qr_img is None:
+            self.current_qr_img = None
+            self._qr_ctk_image = None
+            self.qr_image_label.pack_forget()
+            self.empty_state_frame.pack(expand=True, padx=24, pady=24)
+            if validation_err:
+                self.empty_title_lbl.configure(text="No se pudo generar el código QR")
+                self.empty_desc_lbl.configure(text=validation_err)
+            else:
+                self.empty_title_lbl.configure(text="Ingresa contenido para generar tu QR")
+                self.empty_desc_lbl.configure(
+                    text="Completa los campos del tipo seleccionado o carga un ejemplo rápido."
+                )
+        else:
+            preview_pil = self.current_qr_img.copy()
+            preview_pil.thumbnail((310, 310), Image.Resampling.LANCZOS)
+            self._qr_ctk_image = customtkinter.CTkImage(
+                light_image=preview_pil,
+                dark_image=preview_pil,
+                size=preview_pil.size,
+            )
+            self.empty_state_frame.pack_forget()
+            self.qr_image_label.configure(image=self._qr_ctk_image)
+            self.qr_image_label.pack(expand=True, padx=16, pady=16)
+
+        self._update_contrast_badge()
+        self._update_telemetry_pill()
+        self._refresh_contextual_states()
+
+    def _update_contrast_badge(self):
         m_rgb = qrDinamico.hex_to_rgb(self.module_color)
         b_rgb = qrDinamico.hex_to_rgb(self.back_color)
         ratio = qrDinamico.calculate_contrast_ratio(m_rgb, b_rgb)
+        ratio_txt = f"{ratio:.1f}:1"
 
-        if ratio >= 3.0:
-            self.contrast_badge.configure(
-                text=f"🟢 Excelente Escanabilidad (Contraste {ratio:.1f}:1)", text_color="#a7ffb3"
+        has_logo = bool(self.logo_path and os.path.exists(self.logo_path))
+        ec_code = theme.ERROR_CORRECTION_LABEL_TO_CODE.get(self.error_correction_label.get(), "H")
+        logo_warn = qrDinamico.assess_logo_scannability(has_logo, self.logo_ratio.get(), ec_code)
+
+        if ratio < 4.5:
+            self.contrast_badge.configure(fg_color=theme.STATUS_ERR_BG, border_color=theme.STATUS_ERR_BORDER)
+            self.contrast_icon_lbl.configure(image=self.icons.get("error", "accent", 16))
+            self.contrast_text_lbl.configure(
+                text="Bajo contraste · Difícil de escanear", text_color=theme.STATUS_ERR_TEXT
             )
+            self.contrast_ratio_lbl.configure(text=ratio_txt, text_color=theme.STATUS_ERR_TEXT)
+        elif logo_warn:
+            self.contrast_badge.configure(fg_color=theme.STATUS_WARN_BG, border_color=theme.STATUS_WARN_BORDER)
+            self.contrast_icon_lbl.configure(image=self.icons.get("warn", "warn", 16))
+            self.contrast_text_lbl.configure(text=logo_warn, text_color=theme.STATUS_WARN_TEXT)
+            self.contrast_ratio_lbl.configure(text=ratio_txt, text_color=theme.STATUS_WARN_TEXT)
+        elif ratio >= 7.0:
+            self.contrast_badge.configure(fg_color=theme.STATUS_OK_BG, border_color=theme.STATUS_OK_BORDER)
+            self.contrast_icon_lbl.configure(image=self.icons.get("check", "ok", 16))
+            self.contrast_text_lbl.configure(text="Contraste óptimo", text_color=theme.STATUS_OK_TEXT)
+            self.contrast_ratio_lbl.configure(text=ratio_txt, text_color=theme.STATUS_OK_TEXT)
         else:
-            self.contrast_badge.configure(
-                text=f"⚠️ Bajo Contraste ({ratio:.1f}:1) - Podría ser difícil de leer", text_color="#ffb4ab"
+            self.contrast_badge.configure(fg_color=theme.STATUS_WARN_BG, border_color=theme.STATUS_WARN_BORDER)
+            self.contrast_icon_lbl.configure(image=self.icons.get("warn", "warn", 16))
+            self.contrast_text_lbl.configure(text="Contraste aceptable", text_color=theme.STATUS_WARN_TEXT)
+            self.contrast_ratio_lbl.configure(text=ratio_txt, text_color=theme.STATUS_WARN_TEXT)
+
+    def _on_export_format_changed(self):
+        self._update_telemetry_pill()
+        self._refresh_contextual_states()
+
+    def _update_telemetry_pill(self):
+        ec_code = theme.ERROR_CORRECTION_LABEL_TO_CODE.get(self.error_correction_label.get(), "H")
+        fmt = self.export_format.get().upper()
+        res = "Vector" if fmt == "SVG" else self.target_resolution.get()
+        self.telemetry_pill.configure(text=f"{self.current_payload_type} · {res} · EC {ec_code}")
+
+    # -----------------------------------------------------------------
+    # MANEJADORES DE CONTROLES DEL ESTUDIO DE DISEÑO
+    # -----------------------------------------------------------------
+    def _on_manual_style_changed(self):
+        self.active_preset_name = None
+        self._refresh_preset_highlight()
+        self._render_qr_preview()
+
+    def _on_module_scale_moved(self, val):
+        self.mod_scale_val_lbl.configure(text=f"{float(val):.2f}×")
+        self._schedule_render_preview()
+
+    def _on_card_radius_moved(self, val):
+        self.card_radius_val_lbl.configure(text=f"{int(round(float(val)))}%")
+        self._schedule_render_preview()
+
+    def _on_logo_ratio_moved(self, val):
+        self.logo_ratio_val_lbl.configure(text=f"{int(round(float(val) * 100))}%")
+        self._schedule_render_preview()
+
+    def _on_head_size_moved(self, val):
+        self.head_size_lbl.configure(text=f"{int(round(float(val)))} pt")
+        self._schedule_render_preview()
+
+    def _on_cap_size_moved(self, val):
+        self.cap_size_lbl.configure(text=f"{int(round(float(val)))} pt")
+        self._schedule_render_preview()
+
+    def _on_padding_moved(self, val):
+        self.pad_val_lbl.configure(text=f"{int(round(float(val)))} px")
+        self._schedule_render_preview()
+
+    def _on_logo_pad_toggled(self):
+        self._refresh_contextual_states()
+        self._render_qr_preview()
+
+    def _on_text_toggle_changed(self):
+        self._refresh_contextual_states()
+        self._render_qr_preview()
+
+    def _set_error_correction(self, ec_opt: str):
+        self.error_correction_label.set(ec_opt)
+        self._refresh_ec_buttons()
+        self._update_telemetry_pill()
+        self._render_qr_preview()
+
+    def _refresh_ec_buttons(self):
+        selected = self.error_correction_label.get()
+        for opt, btn in self.ec_btns.items():
+            if opt == selected:
+                btn.configure(fg_color=theme.AZURE, hover_color=theme.AZURE_HOVER, text_color=theme.TEXT_ON_ACCENT)
+            else:
+                btn.configure(fg_color="transparent", hover_color=theme.BG_CONTROL_HOVER, text_color=theme.TEXT_PRIMARY)
+
+    def _refresh_preset_highlight(self):
+        for name, btn in self.preset_btns.items():
+            if name == self.active_preset_name:
+                btn.configure(fg_color=theme.AZURE, hover_color=theme.AZURE_HOVER, text_color=theme.TEXT_ON_ACCENT)
+            else:
+                btn.configure(fg_color=theme.BG_CONTROL, hover_color=theme.BG_CONTROL_HOVER, text_color=theme.TEXT_PRIMARY)
+
+    def _refresh_color_buttons(self):
+        mapping = {
+            "module": self.module_color,
+            "back": self.back_color,
+            "fframe": self.finder_frame_color,
+            "fcenter": self.finder_center_color,
+        }
+        for key, hex_val in mapping.items():
+            title_txt, btn = self.color_btns[key]
+            btn.configure(
+                text=f"{title_txt}  {hex_val.upper()}",
+                fg_color=hex_val,
+                hover_color=hex_val,
+                text_color=theme.readable_text_on(hex_val),
             )
+        self.btn_color_logo_bg.configure(
+            text=f"Fondo {self.logo_background_color.upper()}",
+            fg_color=self.logo_background_color,
+            hover_color=self.logo_background_color,
+            text_color=theme.readable_text_on(self.logo_background_color),
+        )
+        self.btn_color_head.configure(
+            text=self.top_heading_color.upper(),
+            fg_color=self.top_heading_color,
+            hover_color=self.top_heading_color,
+            text_color=theme.readable_text_on(self.top_heading_color),
+        )
+        self.btn_color_cap.configure(
+            text=self.bottom_caption_color.upper(),
+            fg_color=self.bottom_caption_color,
+            hover_color=self.bottom_caption_color,
+            text_color=theme.readable_text_on(self.bottom_caption_color),
+        )
 
-    def _on_setting_changed(self):
-        self._render_qr_preview()
+    def _refresh_contextual_states(self):
+        # Estado de logo
+        has_logo = bool(self.logo_path and os.path.exists(self.logo_path))
+        self.remove_logo_btn.configure(
+            state="normal" if has_logo else "disabled",
+            fg_color=theme.CRIMSON if has_logo else theme.BG_CONTROL,
+            text_color=theme.TEXT_ON_ACCENT if has_logo else theme.TEXT_DISABLED,
+        )
+        self.logo_pad_switch.configure(state="normal" if has_logo else "disabled")
+        self.logo_ratio_slider.configure(state="normal" if has_logo else "disabled")
+        pad_color_active = has_logo and self.logo_background_pad.get()
+        self.btn_color_logo_bg.configure(state="normal" if pad_color_active else "disabled")
 
-    def _on_setting_changed_ec(self, val):
-        self._render_qr_preview()
+        for b_btn, paths in self.brand_logo_entries:
+            if self.logo_path in paths:
+                b_btn.configure(border_color=theme.AZURE, border_width=2)
+            else:
+                b_btn.configure(border_color=theme.BORDER_SUBTLE, border_width=1)
 
-    def _choose_color(self, target):
-        color = colorchooser.askcolor(title="Selecciona un color")
-        if color[1]:
+        # Estado de encabezado / leyenda
+        head_on = self.use_top_heading.get()
+        self.head_entry.configure(
+            state="normal" if head_on else "disabled",
+            fg_color=theme.BG_INPUT if head_on else theme.BG_DISABLED,
+        )
+        self.head_sz_slider.configure(state="normal" if head_on else "disabled")
+        self.btn_color_head.configure(state="normal" if head_on else "disabled")
+
+        cap_on = self.use_bottom_caption.get()
+        self.cap_entry.configure(
+            state="normal" if cap_on else "disabled",
+            fg_color=theme.BG_INPUT if cap_on else theme.BG_DISABLED,
+        )
+        self.cap_sz_slider.configure(state="normal" if cap_on else "disabled")
+        self.btn_color_cap.configure(state="normal" if cap_on else "disabled")
+
+        # Estado de Bulk
+        if self.current_payload_type == "Bulk":
+            count = len(self._get_bulk_lines())
+            if hasattr(self, "bulk_count_lbl") and self.bulk_count_lbl.winfo_exists():
+                self.bulk_count_lbl.configure(text=f"{count} elemento{'s' if count != 1 else ''}")
+            self.save_btn.configure(text=f"Exportar lote ({count})" if count else "Exportar lote")
+        else:
+            self.save_btn.configure(text="Guardar QR")
+
+    def _choose_color(self, target: str):
+        initial_map = {
+            "module": self.module_color,
+            "back": self.back_color,
+            "fframe": self.finder_frame_color,
+            "fcenter": self.finder_center_color,
+            "logobg": self.logo_background_color,
+            "head": self.top_heading_color,
+            "cap": self.bottom_caption_color,
+        }
+        color = colorchooser.askcolor(color=initial_map.get(target, theme.OBSIDIAN), title="Selecciona un color")
+        if color and color[1]:
             hex_c = color[1]
             if target == "module":
                 self.module_color = hex_c
-                self.btn_color_mod.configure(fg_color=hex_c)
+                self.active_preset_name = None
             elif target == "back":
                 self.back_color = hex_c
-                self.btn_color_bg.configure(fg_color=hex_c, text_color="#000000" if hex_c=="#ffffff" else "#ffffff")
+                self.active_preset_name = None
+                self._sync_nightraven_logo_variant()
             elif target == "fframe":
                 self.finder_frame_color = hex_c
-                self.btn_color_ff.configure(fg_color=hex_c)
+                self.active_preset_name = None
             elif target == "fcenter":
                 self.finder_center_color = hex_c
-                self.btn_color_fc.configure(fg_color=hex_c)
+                self.active_preset_name = None
             elif target == "logobg":
                 self.logo_background_color = hex_c
-                if hasattr(self, "btn_color_logo_bg"):
-                    self.btn_color_logo_bg.configure(fg_color=hex_c, text_color="#000000" if hex_c=="#ffffff" else "#ffffff")
             elif target == "head":
                 self.top_heading_color = hex_c
-                if hasattr(self, "btn_color_head"):
-                    self.btn_color_head.configure(fg_color=hex_c)
             elif target == "cap":
                 self.bottom_caption_color = hex_c
-                if hasattr(self, "btn_color_cap"):
-                    self.btn_color_cap.configure(fg_color=hex_c)
+
+            self._refresh_preset_highlight()
+            self._refresh_color_buttons()
             self._render_qr_preview()
 
-    def _apply_preset_theme(self, name):
-        p = PRESET_THEMES.get(name)
-        if not p: return
-        self.module_color = p["module"]
-        self.back_color = p["back"]
-        self.finder_frame_color = p["fframe"]
-        self.finder_center_color = p["fcenter"]
+    def _swap_module_back_colors(self):
+        self.module_color, self.back_color = self.back_color, self.module_color
+        self.active_preset_name = None
+        self._sync_nightraven_logo_variant()
+        self._refresh_preset_highlight()
+        self._refresh_color_buttons()
+        self._render_qr_preview()
+        self._show_toast("Colores de módulos y fondo intercambiados.", level="info")
 
-        self.module_shape.set(p["mshape"])
-        self.finder_frame_shape.set(p["ffshape"])
-        self.finder_center_shape.set(p["fcshape"])
+    def _apply_preset_theme(self, name: str):
+        preset = theme.PRESET_THEMES.get(name)
+        if not preset:
+            return
+        self.active_preset_name = name
+        self.module_color = preset["module"]
+        self.back_color = preset["back"]
+        self.finder_frame_color = preset["fframe"]
+        self.finder_center_color = preset["fcenter"]
+        self._sync_nightraven_logo_variant()
 
-        self.btn_color_mod.configure(fg_color=self.module_color)
-        self.btn_color_bg.configure(fg_color=self.back_color, text_color="#000000" if self.back_color=="#ffffff" else "#ffffff")
-        self.btn_color_ff.configure(fg_color=self.finder_frame_color)
-        self.btn_color_fc.configure(fg_color=self.finder_center_color)
+        self.module_shape_label.set(theme.MODULE_SHAPE_REVERSE.get(preset["mshape"], "Cuadrado"))
+        self.finder_frame_label.set(theme.FINDER_FRAME_REVERSE.get(preset["ffshape"], "Cuadrado"))
+        self.finder_center_label.set(theme.FINDER_CENTER_REVERSE.get(preset["fcshape"], "Cuadrado"))
 
+        self._refresh_preset_highlight()
+        self._refresh_color_buttons()
         self._render_qr_preview()
 
-    def _upload_custom_logo(self):
-        path = filedialog.askopenfilename(filetypes=[("Imágenes", "*.png *.jpg *.jpeg *.svg")])
-        if path:
-            self.logo_path = path
-            self._render_qr_preview()
+    def _reset_design_action(self):
+        self._nightraven_logo_active = False
+        self.logo_path = None
+        self._apply_preset_theme("NightRaven")
+        self.module_scale.set(1.0)
+        self.mod_scale_val_lbl.configure(text="1.00×")
+        self.card_corner_radius.set(0.0)
+        self.card_radius_val_lbl.configure(text="0%")
+        self.logo_ratio.set(0.22)
+        self.logo_ratio_val_lbl.configure(text="22%")
+        self.logo_background_pad.set(True)
+        self.logo_background_color = theme.PAPER
+        self.logo_status_lbl.configure(text="Sin logo seleccionado", text_color=theme.TEXT_MUTED)
+        self.use_top_heading.set(False)
+        self.top_heading_text.set("Escanea aquí")
+        self.top_heading_color = theme.OBSIDIAN
+        self.top_heading_size.set(24)
+        self.head_size_lbl.configure(text="24 pt")
+        self.use_bottom_caption.set(False)
+        self.bottom_caption_text.set("NightRaven · QR Studio")
+        self.bottom_caption_color = theme.AZURE
+        self.bottom_caption_size.set(20)
+        self.cap_size_lbl.configure(text="20 pt")
+        self.qr_font_label.set("Inter / Sans-Serif")
+        self.target_resolution.set("1200px")
+        self.canvas_padding_px.set(40)
+        self.pad_val_lbl.configure(text="40 px")
+        self._set_error_correction("H · 30%")
+        self._refresh_color_buttons()
+        self._refresh_contextual_states()
+        self._update_telemetry_pill()
+        self._render_qr_preview()
+        self._show_toast("Diseño restablecido a valores NightRaven.", level="info")
 
-    def _set_brand_logo(self, path):
+    def _upload_custom_logo(self):
+        path = filedialog.askopenfilename(
+            title="Selecciona un logotipo para el centro del QR",
+            filetypes=[("Imágenes compatibles", "*.png *.jpg *.jpeg *.webp")],
+        )
+        if not path:
+            return
+        try:
+            with Image.open(path) as test_im:
+                test_im.verify()
+        except Exception:
+            self._show_toast("La imagen seleccionada no es válida o está dañada.", level="error")
+            return
+        self._nightraven_logo_active = False
         self.logo_path = path
+        short_name = os.path.basename(path)
+        if len(short_name) > 24:
+            short_name = short_name[:21] + "..."
+        self.logo_status_lbl.configure(text=short_name, text_color=theme.TEXT_PRIMARY)
+        self._refresh_contextual_states()
+        self._render_qr_preview()
+
+    def _set_brand_logo(self, path: str, brand_key: str):
+        self._nightraven_logo_active = False
+        self.logo_path = path
+        label = BRAND_LABELS.get(brand_key, brand_key)
+        self.logo_status_lbl.configure(text=f"Icono: {label}", text_color=theme.TEXT_PRIMARY)
+        self._refresh_contextual_states()
+        self._render_qr_preview()
+
+    def _sync_nightraven_logo_variant(self):
+        if not self._nightraven_logo_active:
+            return
+        is_light_qr_bg = theme.readable_text_on(self.back_color) == theme.OBSIDIAN
+        rel = (
+            "media/brand/renders/nightraven-mark-light.png"
+            if is_light_qr_bg
+            else "media/brand/renders/nightraven-mark-dark.png"
+        )
+        self.logo_path = get_asset_path(rel)
+
+    def _set_nightraven_brand_logo(self):
+        self._nightraven_logo_active = True
+        self._sync_nightraven_logo_variant()
+        self.logo_status_lbl.configure(text="Icono: NightRaven", text_color=theme.TEXT_PRIMARY)
+        self._refresh_contextual_states()
         self._render_qr_preview()
 
     def _remove_logo(self):
+        self._nightraven_logo_active = False
         self.logo_path = None
+        self.logo_status_lbl.configure(text="Sin logo seleccionado", text_color=theme.TEXT_MUTED)
+        self._refresh_contextual_states()
         self._render_qr_preview()
 
+    # -----------------------------------------------------------------
+    # NOTIFICACIONES TOAST INLINE Y EXPORTACIÓN
+    # -----------------------------------------------------------------
+    def _show_toast(self, message: str, level: str = "info"):
+        if self._toast_after_id is not None:
+            self.after_cancel(self._toast_after_id)
+            self._toast_after_id = None
+
+        if level == "ok":
+            bg, border, fg = theme.STATUS_OK_BG, theme.STATUS_OK_BORDER, theme.STATUS_OK_TEXT
+            icon_img = self.icons.get("check", "ok", 16)
+            duration = 3500
+        elif level == "warn":
+            bg, border, fg = theme.STATUS_WARN_BG, theme.STATUS_WARN_BORDER, theme.STATUS_WARN_TEXT
+            icon_img = self.icons.get("warn", "warn", 16)
+            duration = 4200
+        elif level == "error":
+            bg, border, fg = theme.STATUS_ERR_BG, theme.STATUS_ERR_BORDER, theme.STATUS_ERR_TEXT
+            icon_img = self.icons.get("error", "accent", 16)
+            duration = 5000
+        else:
+            bg, border, fg = theme.BG_CARD, theme.BORDER_STRONG, theme.TEXT_PRIMARY
+            icon_img = self.icons.get("spark", "surface", 16)
+            duration = 3200
+
+        self.toast_frame.configure(fg_color=bg, border_color=border)
+        self.toast_icon_lbl.configure(image=icon_img)
+        self.toast_msg_lbl.configure(text=message, text_color=fg)
+        self.toast_frame.pack(fill="x", padx=16, pady=(0, 6), before=self.copy_btn.master)
+
+        self._toast_after_id = self.after(duration, self._hide_toast)
+
+    def _hide_toast(self):
+        self._toast_after_id = None
+        self.toast_frame.pack_forget()
+
+    def _parse_target_resolution(self) -> int:
+        try:
+            return int(self.target_resolution.get().replace("px", ""))
+        except Exception:
+            return 1200
+
+    def _save_pil_to_path(self, img: Image.Image, save_path: str, fmt: str):
+        if fmt == "PDF":
+            qrDinamico.flatten_rgba_to_rgb(img, matte_color=theme.PAPER).save(save_path, "PDF", resolution=300.0)
+        elif fmt == "JPEG":
+            qrDinamico.flatten_rgba_to_rgb(img, matte_color=theme.PAPER).save(save_path, "JPEG", quality=95)
+        else:
+            img.save(save_path, "PNG")
+
     def _copy_to_clipboard_action(self):
-        if self.current_qr_img:
-            success = qrDinamico.copy_image_to_clipboard(self.current_qr_img)
-            if success:
-                messagebox.showinfo("QR Studio Pro", "¡Imagen copiada al portapapeles con éxito!")
+        data_str, validation_err = self._get_current_payload_state()
+        if validation_err:
+            self._show_toast(validation_err, level="warn")
+            return
+        if not data_str:
+            self._show_toast("Primero ingresa contenido para copiar el código QR.", level="warn")
+            return
+        try:
+            res_px = self._parse_target_resolution()
+            full_img = qrDinamico.makeQRDinamico(data=data_str, **self._build_render_kwargs(res_px))
+            if qrDinamico.copy_image_to_clipboard(full_img):
+                self._show_toast(f"Código QR ({res_px}px) copiado al portapapeles.", level="ok")
             else:
-                messagebox.showerror("QR Studio Pro", "Error al copiar la imagen al portapapeles.")
+                self._show_toast("No se pudo copiar la imagen al portapapeles.", level="error")
+        except Exception as exc:
+            self._show_toast(f"Error al copiar: {exc}", level="error")
 
     def _save_qr_action(self):
         fmt = self.export_format.get().upper()
-        data_str = self._get_current_payload_string()
 
-        # Si es formato Masivo (Bulk)
         if self.current_payload_type == "Bulk":
+            lines = self._get_bulk_lines()
+            if not lines:
+                self._show_toast("Agrega al menos una línea válida antes de exportar el lote.", level="warn")
+                return
             dir_path = filedialog.askdirectory(title="Selecciona la carpeta para exportar el lote de QRs")
-            if dir_path:
-                fe = getattr(self, "form_entries", {})
-                txt_widget = fe.get("bulk_text")
-                if txt_widget:
-                    lines = [l.strip() for l in txt_widget.get("1.0", "end-1c").split("\n") if l.strip()]
-                    ec_val = self.error_correction.get().split()[0]
-                    for idx, line in enumerate(lines, 1):
-                        q_img = qrDinamico.makeQRDinamico(
-                            data=line, logo_path=self.logo_path, back_color=self.back_color,
-                            module_color=self.module_color, finder_frame_color=self.finder_frame_color,
-                            finder_center_color=self.finder_center_color, module_shape=self.module_shape.get(),
-                            finder_frame_shape=self.finder_frame_shape.get(), finder_center_shape=self.finder_center_shape.get(),
-                            error_correction=ec_val, logo_ratio=self.logo_ratio.get()
-                        )
-                        q_img.save(os.path.join(dir_path, f"qr_bulk_{idx}.png"))
-                    messagebox.showinfo("QR Studio Pro", f"¡Lote de {len(lines)} códigos QR exportado exitosamente!")
+            if not dir_path:
+                return
+            try:
+                ext_map = {"PNG": ".png", "JPEG": ".jpg", "SVG": ".svg", "PDF": ".pdf"}
+                ext = ext_map.get(fmt, ".png")
+                res_px = self._parse_target_resolution()
+                kwargs = self._build_render_kwargs(res_px)
+                svg_kwargs = self._build_render_kwargs(None)
+                for idx, line in enumerate(lines, 1):
+                    out_file = os.path.join(dir_path, f"qr_lote_{idx:03d}{ext}")
+                    try:
+                        if fmt == "SVG":
+                            ok = qrDinamico.save_qr_as_svg(line, out_file, **svg_kwargs)
+                            if not ok:
+                                raise RuntimeError(f"No se pudo guardar {os.path.basename(out_file)}")
+                        else:
+                            q_img = qrDinamico.makeQRDinamico(data=line, **kwargs)
+                            self._save_pil_to_path(q_img, out_file, fmt)
+                    except Exception as line_exc:
+                        raise RuntimeError(f"Error en la línea {idx}: {line_exc}") from line_exc
+                self._show_toast(
+                    f"Lote de {len(lines)} códigos QR ({fmt}) guardado en {os.path.basename(dir_path)}.",
+                    level="ok",
+                )
+            except Exception as exc:
+                self._show_toast(f"Error al exportar el lote: {exc}", level="error")
             return
 
-        # Exportación individual
+        data_str, validation_err = self._get_current_payload_state()
+        if validation_err:
+            self._show_toast(validation_err, level="warn")
+            return
+        if not data_str:
+            self._show_toast("Primero ingresa contenido para guardar el código QR.", level="warn")
+            return
+
         ext_map = {"PNG": ".png", "JPEG": ".jpg", "SVG": ".svg", "PDF": ".pdf"}
         ext = ext_map.get(fmt, ".png")
         save_path = filedialog.asksaveasfilename(
             defaultextension=ext,
-            filetypes=[(f"{fmt} File", f"*{ext}"), ("All Files", "*.*")],
-            title=f"Guardar Código QR en formato {fmt}"
+            filetypes=[(f"Archivo {fmt}", f"*{ext}"), ("Todos los archivos", "*.*")],
+            title=f"Guardar código QR en formato {fmt}",
         )
-        if save_path:
+        if not save_path:
+            return
+
+        try:
             if fmt == "SVG":
-                qrDinamico.save_qr_as_svg(data_str, save_path, self.back_color, self.module_color)
-            elif fmt == "PDF":
-                self.current_qr_img.convert("RGB").save(save_path, "PDF", resolution=300.0)
-            elif fmt == "JPEG":
-                self.current_qr_img.convert("RGB").save(save_path, "JPEG", quality=95)
-            else: # PNG
-                self.current_qr_img.save(save_path, "PNG")
-            messagebox.showinfo("QR Studio Pro", f"Código QR guardado exitosamente en:\n{save_path}")
+                ok = qrDinamico.save_qr_as_svg(data_str, save_path, **self._build_render_kwargs(None))
+                if not ok:
+                    raise RuntimeError("No se pudo generar el archivo SVG.")
+            else:
+                res_px = self._parse_target_resolution()
+                full_img = qrDinamico.makeQRDinamico(data=data_str, **self._build_render_kwargs(res_px))
+                self._save_pil_to_path(full_img, save_path, fmt)
+            self._show_toast(f"Guardado en {os.path.basename(save_path)}", level="ok")
+        except Exception as exc:
+            self._show_toast(f"No se pudo guardar el archivo: {exc}", level="error")
+
 
 if __name__ == "__main__":
     app = QRStudioApp()
