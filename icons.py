@@ -174,6 +174,11 @@ def _draw_icon(name: str, color_rgba: tuple[int, int, int, int], size: int) -> I
         line([(4, 15.5), (4, 20), (8.5, 20)])
         line([(15.5, 20), (20, 20), (20, 15.5)])
         line([(6.5, 12), (17.5, 12)])
+    elif name == "history":
+        ellipse(3.8, 3.8, 20.2, 20.2)
+        line([(12, 7.5), (12, 12.2), (15.5, 14.5)])
+    elif name == "bookmark":
+        line([(6.5, 4), (17.5, 4), (17.5, 20), (12, 16), (6.5, 20), (6.5, 4)])
 
     return img.resize((size, size), Image.Resampling.LANCZOS)
 

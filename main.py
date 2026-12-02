@@ -14,6 +14,7 @@ import bulk_export
 import icons
 import payloads
 import qrDinamico
+import storage
 import theme
 import verifier
 
@@ -97,9 +98,10 @@ BRAND_LABELS = {
 class QRStudioApp(customtkinter.CTk):
     """Aplicación de escritorio NightRaven · QR Studio."""
 
-    def __init__(self):
+    def __init__(self, storage_dir: str | None = None):
         super().__init__()
 
+        self.storage = storage.StudioStorage(base_dir=storage_dir)
         self.appearance_mode = "Dark"
         self.fonts = theme.FontResolver()
         self.icons = icons.IconLibrary()
@@ -165,6 +167,8 @@ class QRStudioApp(customtkinter.CTk):
         self._bulk_queue = None
         self._bulk_poll_after_id = None
         self._bulk_running = False
+        self.history_window = None
+        self.custom_preset_btns = {}
         self.protocol("WM_DELETE_WINDOW", self._on_close)
 
         self._setup_layout()
@@ -175,6 +179,8 @@ class QRStudioApp(customtkinter.CTk):
 
         self._switch_payload_tab("URL")
         self._switch_studio_tab("Estilo")
+        self._restore_saved_settings()
+        self._rebuild_custom_presets_ui()
         self._refresh_contextual_states()
         self._render_qr_preview()
 
@@ -270,6 +276,21 @@ class QRStudioApp(customtkinter.CTk):
         actions_box = customtkinter.CTkFrame(topbar, fg_color="transparent")
         actions_box.grid(row=0, column=2, padx=(8, 14), pady=8)
 
+        self.history_btn = customtkinter.CTkButton(
+            actions_box,
+            text="Historial",
+            image=self.icons.get("history", "surface", 15),
+            compound="left",
+            font=self.fonts.font("label"),
+            height=theme.CONTROL_HEIGHT,
+            corner_radius=theme.RADIUS_CONTROL,
+            fg_color=theme.BG_CONTROL,
+            hover_color=theme.BG_CONTROL_HOVER,
+            text_color=theme.TEXT_PRIMARY,
+            command=self._open_history_window,
+        )
+        self.history_btn.pack(side="left", padx=(0, 8))
+
         self.reset_design_btn = customtkinter.CTkButton(
             actions_box,
             text="Restablecer diseño",
@@ -300,15 +321,16 @@ class QRStudioApp(customtkinter.CTk):
         )
         self.theme_toggle_btn.pack(side="left")
 
-    def _toggle_appearance_mode(self):
-        if self.appearance_mode == "Dark":
+    def _set_appearance_mode(self, mode: str, notify: bool = True, persist: bool = True):
+        if mode == "Light":
             self.appearance_mode = "Light"
             customtkinter.set_appearance_mode("Light")
             self.theme_toggle_btn.configure(
                 text="Tema oscuro",
                 image=self.icons.get("moon", "surface", 15),
             )
-            self._show_toast("Tema claro activado", level="info")
+            if notify:
+                self._show_toast("Tema claro activado", level="info")
         else:
             self.appearance_mode = "Dark"
             customtkinter.set_appearance_mode("Dark")
@@ -316,7 +338,14 @@ class QRStudioApp(customtkinter.CTk):
                 text="Tema claro",
                 image=self.icons.get("sun", "surface", 15),
             )
-            self._show_toast("Tema oscuro Obsidian activado", level="info")
+            if notify:
+                self._show_toast("Tema oscuro Obsidian activado", level="info")
+        if persist:
+            self._save_current_settings()
+
+    def _toggle_appearance_mode(self):
+        target = "Light" if self.appearance_mode == "Dark" else "Dark"
+        self._set_appearance_mode(target, notify=True, persist=True)
 
     # -----------------------------------------------------------------
     # PANEL IZQUIERDO: 01 CONTENIDO + 02 ESTUDIO DE DISEÑO
@@ -526,6 +555,51 @@ class QRStudioApp(customtkinter.CTk):
             btn.grid(row=r, column=c, padx=3, pady=3, sticky="ew")
             self.preset_btns[p_name] = btn
         self._refresh_preset_highlight()
+
+        # Mis presets personalizados
+        custom_hdr = customtkinter.CTkFrame(parent, fg_color="transparent")
+        custom_hdr.pack(fill="x", pady=(0, 6))
+        customtkinter.CTkLabel(
+            custom_hdr,
+            text="Mis presets",
+            font=self.fonts.font("body_bold"),
+            text_color=theme.TEXT_PRIMARY,
+        ).pack(side="left")
+
+        save_preset_row = customtkinter.CTkFrame(parent, fg_color="transparent")
+        save_preset_row.pack(fill="x", pady=(0, 8))
+        save_preset_row.grid_columnconfigure(0, weight=1)
+
+        self.custom_preset_entry = customtkinter.CTkEntry(
+            save_preset_row,
+            placeholder_text="Nombre del preset...",
+            height=32,
+            corner_radius=theme.RADIUS_CONTROL,
+            font=self.fonts.font("body"),
+            fg_color=theme.BG_INPUT,
+            border_color=theme.BORDER_STRONG,
+            text_color=theme.TEXT_PRIMARY,
+        )
+        self.custom_preset_entry.grid(row=0, column=0, sticky="ew", padx=(0, 6))
+
+        self.save_custom_preset_btn = customtkinter.CTkButton(
+            save_preset_row,
+            text="Guardar",
+            image=self.icons.get("bookmark", "surface", 14),
+            compound="left",
+            font=self.fonts.font("label"),
+            width=102,
+            height=32,
+            corner_radius=theme.RADIUS_CONTROL,
+            fg_color=theme.BG_CONTROL,
+            hover_color=theme.BG_CONTROL_HOVER,
+            text_color=theme.TEXT_PRIMARY,
+            command=self._save_custom_preset_action,
+        )
+        self.save_custom_preset_btn.grid(row=0, column=1)
+
+        self.custom_presets_frame = customtkinter.CTkFrame(parent, fg_color="transparent")
+        self.custom_presets_frame.pack(fill="x", pady=(0, 12))
 
         # Forma de módulos
         mshape_lbl = customtkinter.CTkLabel(
@@ -2003,6 +2077,11 @@ class QRStudioApp(customtkinter.CTk):
                 btn.configure(fg_color=theme.AZURE, hover_color=theme.AZURE_HOVER, text_color=theme.TEXT_ON_ACCENT)
             else:
                 btn.configure(fg_color=theme.BG_CONTROL, hover_color=theme.BG_CONTROL_HOVER, text_color=theme.TEXT_PRIMARY)
+        for name, btn in self.custom_preset_btns.items():
+            if name == self.active_preset_name:
+                btn.configure(fg_color=theme.AZURE, hover_color=theme.AZURE_HOVER, text_color=theme.TEXT_ON_ACCENT)
+            else:
+                btn.configure(fg_color=theme.BG_CONTROL, hover_color=theme.BG_CONTROL_HOVER, text_color=theme.TEXT_PRIMARY)
 
     def _refresh_color_buttons(self):
         mapping = {
@@ -2155,6 +2234,506 @@ class QRStudioApp(customtkinter.CTk):
         self._refresh_preset_highlight()
         self._refresh_color_buttons()
         self._render_qr_preview()
+        self._save_current_settings()
+
+    # -----------------------------------------------------------------
+    # PERSISTENCIA: PREFERENCIAS, PRESETS PERSONALIZADOS E HISTORIAL
+    # -----------------------------------------------------------------
+    def _collect_design_snapshot(self) -> dict:
+        ec_code = theme.ERROR_CORRECTION_LABEL_TO_CODE.get(self.error_correction_label.get(), "H")
+        logo_path = self.logo_path if (self.logo_path and os.path.exists(self.logo_path)) else None
+        return {
+            "active_preset_name": self.active_preset_name,
+            "module_color": self.module_color,
+            "back_color": self.back_color,
+            "finder_frame_color": self.finder_frame_color,
+            "finder_center_color": self.finder_center_color,
+            "logo_background_color": self.logo_background_color,
+            "module_shape": theme.MODULE_SHAPE_MAP.get(self.module_shape_label.get(), "rounded"),
+            "finder_frame_shape": theme.FINDER_FRAME_MAP.get(self.finder_frame_label.get(), "soft_square"),
+            "finder_center_shape": theme.FINDER_CENTER_MAP.get(self.finder_center_label.get(), "soft_square"),
+            "error_correction": ec_code,
+            "logo_ratio": round(float(self.logo_ratio.get()), 4),
+            "logo_background_pad": bool(self.logo_background_pad.get()),
+            "module_scale": round(float(self.module_scale.get()), 4),
+            "card_corner_radius": round(float(self.card_corner_radius.get()), 2),
+            "canvas_padding_px": int(self.canvas_padding_px.get()),
+            "use_top_heading": bool(self.use_top_heading.get()),
+            "top_heading_text": self.top_heading_text.get(),
+            "top_heading_color": self.top_heading_color,
+            "top_heading_size": int(self.top_heading_size.get()),
+            "use_bottom_caption": bool(self.use_bottom_caption.get()),
+            "bottom_caption_text": self.bottom_caption_text.get(),
+            "bottom_caption_color": self.bottom_caption_color,
+            "bottom_caption_size": int(self.bottom_caption_size.get()),
+            "font_family": theme.QR_FONT_MAP.get(self.qr_font_label.get(), "Sans-Serif"),
+            "logo_path": logo_path,
+            "nightraven_logo_active": bool(self._nightraven_logo_active),
+        }
+
+    def _apply_design_snapshot(self, design: dict):
+        if not isinstance(design, dict) or not design:
+            return
+        self.active_preset_name = design.get("active_preset_name")
+        for attr in (
+            "module_color",
+            "back_color",
+            "finder_frame_color",
+            "finder_center_color",
+            "logo_background_color",
+            "top_heading_color",
+            "bottom_caption_color",
+        ):
+            val = design.get(attr)
+            if isinstance(val, str) and val.startswith("#"):
+                setattr(self, attr, val)
+
+        mshape = design.get("module_shape")
+        if mshape in theme.MODULE_SHAPE_REVERSE:
+            self.module_shape_label.set(theme.MODULE_SHAPE_REVERSE[mshape])
+        ffshape = design.get("finder_frame_shape")
+        if ffshape in theme.FINDER_FRAME_REVERSE:
+            self.finder_frame_label.set(theme.FINDER_FRAME_REVERSE[ffshape])
+        fcshape = design.get("finder_center_shape")
+        if fcshape in theme.FINDER_CENTER_REVERSE:
+            self.finder_center_label.set(theme.FINDER_CENTER_REVERSE[fcshape])
+
+        ec_code = str(design.get("error_correction", "")).upper()
+        for opt, code in theme.ERROR_CORRECTION_LABEL_TO_CODE.items():
+            if code == ec_code:
+                self.error_correction_label.set(opt)
+                break
+
+        if isinstance(design.get("module_scale"), (int, float)):
+            val = max(0.5, min(1.0, float(design["module_scale"])))
+            self.module_scale.set(val)
+            self.mod_scale_val_lbl.configure(text=f"{val:.2f}×")
+
+        if isinstance(design.get("card_corner_radius"), (int, float)):
+            val = max(0.0, min(20.0, float(design["card_corner_radius"])))
+            self.card_corner_radius.set(val)
+            self.card_radius_val_lbl.configure(text=f"{int(round(val))}%")
+
+        if isinstance(design.get("logo_ratio"), (int, float)):
+            val = max(0.05, min(0.35, float(design["logo_ratio"])))
+            self.logo_ratio.set(val)
+            self.logo_ratio_val_lbl.configure(text=f"{int(round(val * 100))}%")
+
+        if "logo_background_pad" in design:
+            self.logo_background_pad.set(bool(design["logo_background_pad"]))
+
+        if isinstance(design.get("canvas_padding_px"), (int, float)):
+            val = max(0, min(80, int(round(float(design["canvas_padding_px"])))))
+            self.canvas_padding_px.set(val)
+            self.pad_val_lbl.configure(text=f"{val} px")
+
+        if "use_top_heading" in design:
+            self.use_top_heading.set(bool(design["use_top_heading"]))
+        if isinstance(design.get("top_heading_text"), str):
+            self.top_heading_text.set(design["top_heading_text"])
+        if isinstance(design.get("top_heading_size"), (int, float)):
+            val = max(12, min(48, int(round(float(design["top_heading_size"])))))
+            self.top_heading_size.set(val)
+            self.head_size_lbl.configure(text=f"{val} pt")
+
+        if "use_bottom_caption" in design:
+            self.use_bottom_caption.set(bool(design["use_bottom_caption"]))
+        if isinstance(design.get("bottom_caption_text"), str):
+            self.bottom_caption_text.set(design["bottom_caption_text"])
+        if isinstance(design.get("bottom_caption_size"), (int, float)):
+            val = max(12, min(48, int(round(float(design["bottom_caption_size"])))))
+            self.bottom_caption_size.set(val)
+            self.cap_size_lbl.configure(text=f"{val} pt")
+
+        ffam = design.get("font_family")
+        if ffam in theme.QR_FONT_REVERSE:
+            self.qr_font_label.set(theme.QR_FONT_REVERSE[ffam])
+
+        self._nightraven_logo_active = bool(design.get("nightraven_logo_active", False))
+        lp = design.get("logo_path")
+        if self._nightraven_logo_active:
+            self._sync_nightraven_logo_variant()
+            self.logo_status_lbl.configure(text="Icono: NightRaven", text_color=theme.TEXT_PRIMARY)
+        elif isinstance(lp, str) and os.path.exists(lp):
+            self.logo_path = lp
+            short = os.path.basename(lp)
+            if len(short) > 24:
+                short = short[:21] + "..."
+            self.logo_status_lbl.configure(text=short, text_color=theme.TEXT_PRIMARY)
+        else:
+            self.logo_path = None
+            self.logo_status_lbl.configure(text="Sin logo seleccionado", text_color=theme.TEXT_MUTED)
+
+        self._refresh_preset_highlight()
+        self._refresh_color_buttons()
+        self._refresh_ec_buttons()
+        self._refresh_contextual_states()
+        self._update_telemetry_pill()
+
+    def _collect_form_data(self) -> dict:
+        data = {}
+        for key, widget in self.form_entries.items():
+            if isinstance(widget, customtkinter.CTkTextbox):
+                data[key] = widget.get("1.0", "end-1c")
+            else:
+                data[key] = widget.get()
+        if self.current_payload_type == "Wi-Fi":
+            if self.form_sec:
+                data["sec"] = self.form_sec.get()
+            data["hidden"] = bool(self.wifi_hidden_var.get())
+        return data
+
+    def _apply_form_data(self, payload_type: str, form_data: dict):
+        valid_types = {pt for _disp, pt, _ico in PAYLOAD_CATALOG}
+        if payload_type in valid_types:
+            self._switch_payload_tab(payload_type)
+        if isinstance(form_data, dict):
+            for key, val in form_data.items():
+                if key == "sec" and self.form_sec and isinstance(val, str):
+                    if val in theme.WIFI_SECURITY_MAP:
+                        self.form_sec.set(val)
+                        self._on_wifi_security_changed()
+                    continue
+                if key == "hidden":
+                    self.wifi_hidden_var.set(bool(val))
+                    continue
+                widget = self.form_entries.get(key)
+                if not widget:
+                    continue
+                if isinstance(widget, customtkinter.CTkTextbox):
+                    widget.delete("1.0", "end")
+                    widget.insert("1.0", str(val))
+                else:
+                    widget.configure(state="normal")
+                    widget.delete(0, "end")
+                    widget.insert(0, str(val))
+            if payload_type == "Wi-Fi":
+                self._on_wifi_pw_keyrelease()
+        self._refresh_contextual_states()
+        self._render_qr_preview()
+
+    def _restore_saved_settings(self):
+        settings = self.storage.load_settings()
+        saved_mode = settings.get("appearance_mode", "Dark")
+        if saved_mode in ("Light", "Dark"):
+            self._set_appearance_mode(saved_mode, notify=False, persist=False)
+        saved_fmt = settings.get("export_format", "PNG")
+        if saved_fmt in ("PNG", "SVG", "PDF", "JPEG"):
+            self.export_format.set(saved_fmt)
+        saved_res = settings.get("target_resolution", "1200px")
+        if saved_res in ("300px", "600px", "1200px", "2400px"):
+            self.target_resolution.set(saved_res)
+        saved_pt = settings.get("payload_type", "URL")
+        valid_types = {pt for _disp, pt, _ico in PAYLOAD_CATALOG}
+        if saved_pt in valid_types and saved_pt != self.current_payload_type:
+            self._switch_payload_tab(saved_pt)
+        self._apply_design_snapshot(settings.get("design", {}))
+
+    def _save_current_settings(self):
+        try:
+            self.storage.save_settings(
+                {
+                    "appearance_mode": self.appearance_mode,
+                    "payload_type": self.current_payload_type,
+                    "export_format": self.export_format.get(),
+                    "target_resolution": self.target_resolution.get(),
+                    "design": self._collect_design_snapshot(),
+                }
+            )
+        except OSError:
+            pass
+
+    def _rebuild_custom_presets_ui(self):
+        for child in self.custom_presets_frame.winfo_children():
+            child.destroy()
+        self.custom_preset_btns = {}
+
+        custom = self.storage.list_custom_presets()
+        if not custom:
+            customtkinter.CTkLabel(
+                self.custom_presets_frame,
+                text="Guarda tu combinación actual para reutilizarla en 1 clic.",
+                font=self.fonts.font("caption"),
+                text_color=theme.TEXT_MUTED,
+            ).pack(anchor="w")
+            return
+
+        for idx, name in enumerate(custom.keys()):
+            r, c = idx // 3, idx % 3
+            self.custom_presets_frame.grid_columnconfigure(c, weight=1)
+            chip = customtkinter.CTkFrame(
+                self.custom_presets_frame,
+                fg_color=theme.BG_CONTROL,
+                corner_radius=theme.RADIUS_CONTROL,
+            )
+            chip.grid(row=r, column=c, padx=3, pady=3, sticky="ew")
+            chip.grid_columnconfigure(0, weight=1)
+
+            apply_btn = customtkinter.CTkButton(
+                chip,
+                text=name,
+                font=self.fonts.font("label"),
+                height=30,
+                corner_radius=theme.RADIUS_CONTROL,
+                fg_color=theme.BG_CONTROL,
+                hover_color=theme.BG_CONTROL_HOVER,
+                text_color=theme.TEXT_PRIMARY,
+                command=lambda n=name: self._apply_custom_preset(n),
+            )
+            apply_btn.grid(row=0, column=0, sticky="ew")
+
+            del_btn = customtkinter.CTkButton(
+                chip,
+                text="×",
+                width=26,
+                height=30,
+                font=self.fonts.font("body_bold"),
+                corner_radius=theme.RADIUS_CONTROL,
+                fg_color="transparent",
+                hover_color=theme.CRIMSON,
+                text_color=theme.TEXT_SECONDARY,
+                command=lambda n=name: self._delete_custom_preset(n),
+            )
+            del_btn.grid(row=0, column=1, padx=(0, 2))
+            self.custom_preset_btns[name] = apply_btn
+
+        self._refresh_preset_highlight()
+
+    def _save_custom_preset_action(self):
+        raw_name = self.custom_preset_entry.get().strip()
+        try:
+            saved_name = self.storage.save_custom_preset(
+                raw_name,
+                self._collect_design_snapshot(),
+                protected_names=set(theme.PRESET_THEMES.keys()),
+            )
+            self.active_preset_name = saved_name
+            self.custom_preset_entry.delete(0, "end")
+            self._rebuild_custom_presets_ui()
+            self._save_current_settings()
+            self._show_toast(f"Preset '{saved_name}' guardado.", level="ok")
+        except Exception as exc:
+            self._show_toast(str(exc), level="warn")
+
+    def _apply_custom_preset(self, name: str):
+        custom = self.storage.list_custom_presets()
+        design = custom.get(name)
+        if not design:
+            return
+        design_copy = dict(design)
+        design_copy["active_preset_name"] = name
+        self._apply_design_snapshot(design_copy)
+        self._render_qr_preview()
+        self._save_current_settings()
+        self._show_toast(f"Preset '{name}' aplicado.", level="info")
+
+    def _delete_custom_preset(self, name: str):
+        if self.storage.delete_custom_preset(name):
+            if self.active_preset_name == name:
+                self.active_preset_name = None
+            self._rebuild_custom_presets_ui()
+            self._show_toast(f"Preset '{name}' eliminado.", level="info")
+
+    def _record_history(self, summary_override: str | None = None):
+        data_str, _err = self._get_current_payload_state()
+        raw_summary = summary_override if summary_override is not None else data_str
+        first_line = (raw_summary or "").splitlines()[0] if raw_summary else ""
+        if len(first_line) > 72:
+            first_line = first_line[:69] + "..."
+        if not first_line:
+            return
+        try:
+            self.storage.add_history_entry(
+                payload_type=self.current_payload_type,
+                summary=first_line,
+                form_data=self._collect_form_data(),
+                design=self._collect_design_snapshot(),
+            )
+            if self.history_window is not None and self.history_window.winfo_exists():
+                self._refresh_history_list()
+        except OSError:
+            pass
+
+    def _open_history_window(self):
+        if self.history_window is not None and self.history_window.winfo_exists():
+            self.history_window.lift()
+            self.history_window.focus()
+            self._refresh_history_list()
+            return
+
+        win = customtkinter.CTkToplevel(self)
+        win.title("Historial reciente · NightRaven QR Studio")
+        win.geometry("560x520")
+        win.minsize(460, 380)
+        win.configure(fg_color=theme.BG_APP)
+        self.history_window = win
+
+        hdr = customtkinter.CTkFrame(win, fg_color="transparent")
+        hdr.pack(fill="x", padx=16, pady=(14, 8))
+        customtkinter.CTkLabel(
+            hdr,
+            text="Historial reciente",
+            font=self.fonts.font("subtitle"),
+            text_color=theme.TEXT_PRIMARY,
+        ).pack(side="left")
+        self.history_count_lbl = customtkinter.CTkLabel(
+            hdr,
+            text="0 elementos",
+            font=self.fonts.font("mono"),
+            text_color=theme.TEXT_MUTED,
+        )
+        self.history_count_lbl.pack(side="right")
+
+        self.history_search_entry = customtkinter.CTkEntry(
+            win,
+            placeholder_text="Buscar por tipo o contenido...",
+            height=theme.CONTROL_HEIGHT,
+            corner_radius=theme.RADIUS_CONTROL,
+            font=self.fonts.font("body"),
+            fg_color=theme.BG_INPUT,
+            border_color=theme.BORDER_STRONG,
+            text_color=theme.TEXT_PRIMARY,
+        )
+        self.history_search_entry.pack(fill="x", padx=16, pady=(0, 10))
+        self.history_search_entry.bind("<KeyRelease>", lambda _e: self._refresh_history_list())
+
+        self.history_scroll = customtkinter.CTkScrollableFrame(
+            win,
+            fg_color=theme.BG_PANEL,
+            corner_radius=theme.RADIUS_PANEL,
+            border_width=1,
+            border_color=theme.BORDER_SUBTLE,
+        )
+        self.history_scroll.pack(fill="both", expand=True, padx=16, pady=(0, 10))
+
+        foot = customtkinter.CTkFrame(win, fg_color="transparent")
+        foot.pack(fill="x", padx=16, pady=(0, 14))
+        self.history_clear_btn = customtkinter.CTkButton(
+            foot,
+            text="Limpiar historial",
+            image=self.icons.get("trash", "accent", 14),
+            compound="left",
+            font=self.fonts.font("label"),
+            height=34,
+            corner_radius=theme.RADIUS_CONTROL,
+            fg_color=theme.CRIMSON,
+            hover_color=theme.CRIMSON_HOVER,
+            text_color=theme.TEXT_ON_ACCENT,
+            command=self._clear_history_action,
+        )
+        self.history_clear_btn.pack(side="right")
+
+        self._refresh_history_list()
+
+    def _refresh_history_list(self):
+        if self.history_window is None or not self.history_window.winfo_exists():
+            return
+        for child in self.history_scroll.winfo_children():
+            child.destroy()
+
+        query = self.history_search_entry.get().strip()
+        items = self.storage.list_history(query=query)
+        total = len(self.storage.list_history())
+        self.history_count_lbl.configure(text=f"{total} elemento{'s' if total != 1 else ''}")
+        self.history_clear_btn.configure(
+            state="normal" if total > 0 else "disabled",
+            fg_color=theme.CRIMSON if total > 0 else theme.BG_CONTROL,
+            text_color=theme.TEXT_ON_ACCENT if total > 0 else theme.TEXT_DISABLED,
+        )
+
+        if not items:
+            msg = (
+                "No hay coincidencias con la búsqueda."
+                if query
+                else "Aún no hay códigos guardados en tu historial. Copia o exporta un QR para registrarlo."
+            )
+            customtkinter.CTkLabel(
+                self.history_scroll,
+                text=msg,
+                font=self.fonts.font("caption"),
+                text_color=theme.TEXT_MUTED,
+                wraplength=420,
+                justify="center",
+            ).pack(pady=36, padx=20)
+            return
+
+        for entry in items:
+            card = customtkinter.CTkFrame(
+                self.history_scroll,
+                fg_color=theme.BG_CARD,
+                corner_radius=theme.RADIUS_CARD,
+                border_width=1,
+                border_color=theme.BORDER_SUBTLE,
+            )
+            card.pack(fill="x", padx=6, pady=4)
+            card.grid_columnconfigure(0, weight=1)
+
+            meta_row = customtkinter.CTkFrame(card, fg_color="transparent")
+            meta_row.grid(row=0, column=0, columnspan=2, sticky="ew", padx=10, pady=(8, 2))
+            customtkinter.CTkLabel(
+                meta_row,
+                text=entry.get("payload_type", "URL"),
+                font=self.fonts.font("mono_bold"),
+                text_color=theme.TEXT_ACCENT,
+            ).pack(side="left")
+            customtkinter.CTkLabel(
+                meta_row,
+                text=entry.get("timestamp", ""),
+                font=self.fonts.font("mono"),
+                text_color=theme.TEXT_MUTED,
+            ).pack(side="right")
+
+            customtkinter.CTkLabel(
+                card,
+                text=entry.get("summary", ""),
+                font=self.fonts.font("body"),
+                text_color=theme.TEXT_PRIMARY,
+                anchor="w",
+                wraplength=340,
+                justify="left",
+            ).grid(row=1, column=0, sticky="w", padx=10, pady=(0, 8))
+
+            btn_box = customtkinter.CTkFrame(card, fg_color="transparent")
+            btn_box.grid(row=1, column=1, sticky="e", padx=(4, 10), pady=(0, 8))
+            eid = entry["id"]
+            customtkinter.CTkButton(
+                btn_box,
+                text="Cargar",
+                font=self.fonts.font("label"),
+                width=74,
+                height=30,
+                corner_radius=theme.RADIUS_CONTROL,
+                fg_color=theme.AZURE,
+                hover_color=theme.AZURE_HOVER,
+                text_color=theme.TEXT_ON_ACCENT,
+                command=lambda item=entry: self._load_history_item(item),
+            ).pack(side="left", padx=(0, 4))
+            customtkinter.CTkButton(
+                btn_box,
+                text="",
+                image=self.icons.get("trash", "surface", 14),
+                width=30,
+                height=30,
+                corner_radius=theme.RADIUS_CONTROL,
+                fg_color=theme.BG_CONTROL,
+                hover_color=theme.CRIMSON,
+                command=lambda item_id=eid: self._delete_history_item(item_id),
+            ).pack(side="left")
+
+    def _load_history_item(self, entry: dict):
+        self._apply_design_snapshot(entry.get("design", {}))
+        self._apply_form_data(entry.get("payload_type", "URL"), entry.get("form_data", {}))
+        self._save_current_settings()
+        self._show_toast("Elemento del historial restaurado.", level="ok")
+
+    def _delete_history_item(self, entry_id: str):
+        if self.storage.delete_history_entry(entry_id):
+            self._refresh_history_list()
+
+    def _clear_history_action(self):
+        self.storage.clear_history()
+        self._refresh_history_list()
+        self._show_toast("Historial limpiado.", level="info")
 
     def _reset_design_action(self):
         self._nightraven_logo_active = False
@@ -2307,6 +2886,8 @@ class QRStudioApp(customtkinter.CTk):
             res_px = self._parse_target_resolution()
             full_img = qrDinamico.makeQRDinamico(data=data_str, **self._build_render_kwargs(res_px))
             if qrDinamico.copy_image_to_clipboard(full_img):
+                self._record_history()
+                self._save_current_settings()
                 self._show_toast(f"Código QR ({res_px}px) copiado al portapapeles.", level="ok")
             else:
                 self._show_toast("No se pudo copiar la imagen al portapapeles.", level="error")
@@ -2342,11 +2923,14 @@ class QRStudioApp(customtkinter.CTk):
             self.bulk_progress_lbl.configure(text="Cancelando lote...")
 
     def _on_close(self):
+        self._save_current_settings()
         if self._bulk_cancel_event is not None:
             self._bulk_cancel_event.set()
         if self._bulk_poll_after_id is not None:
             self.after_cancel(self._bulk_poll_after_id)
             self._bulk_poll_after_id = None
+        if self.history_window is not None and self.history_window.winfo_exists():
+            self.history_window.destroy()
         self.destroy()
 
     def _start_bulk_export_thread(self, entries: list[tuple[str | None, str]], dir_path: str, fmt: str):
@@ -2429,6 +3013,8 @@ class QRStudioApp(customtkinter.CTk):
                 level="warn",
             )
         else:
+            self._record_history(summary_override=f"Lote de {exported} QRs ({fmt})")
+            self._save_current_settings()
             self._show_toast(
                 f"Lote de {exported} códigos QR ({fmt}) guardado en {os.path.basename(dir_path)}.",
                 level="ok",
@@ -2486,6 +3072,8 @@ class QRStudioApp(customtkinter.CTk):
                 res_px = self._parse_target_resolution()
                 full_img = qrDinamico.makeQRDinamico(data=data_str, **self._build_render_kwargs(res_px))
                 self._save_pil_to_path(full_img, save_path, fmt)
+            self._record_history()
+            self._save_current_settings()
             self._show_toast(f"Guardado en {os.path.basename(save_path)}", level="ok")
         except Exception as exc:
             self._show_toast(f"No se pudo guardar el archivo: {exc}", level="error")
