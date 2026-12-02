@@ -1,18 +1,21 @@
 """Interfaz gráfica principal de NightRaven · QR Studio."""
 
-import csv
 import os
+import queue
 import sys
+import threading
 import tkinter as tk
 from tkinter import colorchooser, filedialog
 
 import customtkinter
 from PIL import Image, ImageTk
 
+import bulk_export
 import icons
 import payloads
 import qrDinamico
 import theme
+import verifier
 
 # Modo oscuro Obsidian por defecto (conmutador a modo claro disponible en UI)
 customtkinter.set_appearance_mode("Dark")
@@ -157,6 +160,12 @@ class QRStudioApp(customtkinter.CTk):
         self._app_icon_photo = None
         self._qr_ctk_image = None
         self._nightraven_logo_active = False
+        self._bulk_thread = None
+        self._bulk_cancel_event = None
+        self._bulk_queue = None
+        self._bulk_poll_after_id = None
+        self._bulk_running = False
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
 
         self._setup_layout()
         self._build_topbar()
@@ -1253,12 +1262,56 @@ class QRStudioApp(customtkinter.CTk):
         )
         self.toast_msg_lbl.pack(side="left", fill="x", expand=True, padx=(0, 10), pady=6)
 
+        # Barra de progreso de exportación masiva (oculta por defecto)
+        self.bulk_progress_frame = customtkinter.CTkFrame(
+            self.preview_panel,
+            fg_color=theme.BG_CARD,
+            corner_radius=theme.RADIUS_CONTROL,
+            border_width=1,
+            border_color=theme.BORDER_SUBTLE,
+        )
+        bulk_top = customtkinter.CTkFrame(self.bulk_progress_frame, fg_color="transparent")
+        bulk_top.pack(fill="x", padx=10, pady=(8, 4))
+        self.bulk_progress_lbl = customtkinter.CTkLabel(
+            bulk_top,
+            text="Exportando 0 / 0...",
+            font=self.fonts.font("mono_bold"),
+            text_color=theme.TEXT_PRIMARY,
+        )
+        self.bulk_progress_lbl.pack(side="left")
+        self.bulk_cancel_btn = customtkinter.CTkButton(
+            bulk_top,
+            text="Cancelar",
+            font=self.fonts.font("label"),
+            width=84,
+            height=26,
+            corner_radius=theme.RADIUS_CONTROL,
+            fg_color=theme.CRIMSON,
+            hover_color=theme.CRIMSON_HOVER,
+            text_color=theme.TEXT_ON_ACCENT,
+            command=self._cancel_bulk_export,
+        )
+        self.bulk_cancel_btn.pack(side="right")
+        self.bulk_progress_bar = customtkinter.CTkProgressBar(
+            self.bulk_progress_frame,
+            height=8,
+            corner_radius=4,
+            progress_color=theme.AZURE,
+            fg_color=theme.BG_CONTROL,
+        )
+        self.bulk_progress_bar.pack(fill="x", padx=10, pady=(0, 8))
+        self.bulk_progress_bar.set(0)
+
         # Botones de acción y exportación
-        actions_frame = customtkinter.CTkFrame(self.preview_panel, fg_color="transparent")
-        actions_frame.pack(fill="x", padx=16, pady=(4, 8))
+        self.actions_frame = customtkinter.CTkFrame(self.preview_panel, fg_color="transparent")
+        self.actions_frame.pack(fill="x", padx=16, pady=(4, 8))
+
+        quick_grid = customtkinter.CTkFrame(self.actions_frame, fg_color="transparent")
+        quick_grid.pack(fill="x", pady=(0, 8))
+        quick_grid.grid_columnconfigure((0, 1), weight=1)
 
         self.copy_btn = customtkinter.CTkButton(
-            actions_frame,
+            quick_grid,
             text="Copiar imagen",
             image=self.icons.get("copy", "surface", 16),
             compound="left",
@@ -1270,9 +1323,24 @@ class QRStudioApp(customtkinter.CTk):
             text_color=theme.TEXT_PRIMARY,
             command=self._copy_to_clipboard_action,
         )
-        self.copy_btn.pack(fill="x", pady=(0, 8))
+        self.copy_btn.grid(row=0, column=0, padx=(0, 6), sticky="ew")
 
-        export_grid = customtkinter.CTkFrame(actions_frame, fg_color="transparent")
+        self.scan_btn = customtkinter.CTkButton(
+            quick_grid,
+            text="Probar escaneo",
+            image=self.icons.get("scan", "surface", 16),
+            compound="left",
+            font=self.fonts.font("body_bold"),
+            height=theme.CTA_HEIGHT,
+            corner_radius=theme.RADIUS_CONTROL,
+            fg_color=theme.BG_CONTROL,
+            hover_color=theme.BG_CONTROL_HOVER,
+            text_color=theme.TEXT_PRIMARY,
+            command=self._verify_scan_action,
+        )
+        self.scan_btn.grid(row=0, column=1, padx=(6, 0), sticky="ew")
+
+        export_grid = customtkinter.CTkFrame(self.actions_frame, fg_color="transparent")
         export_grid.pack(fill="x")
         export_grid.grid_columnconfigure(0, weight=2)
         export_grid.grid_columnconfigure(1, weight=3)
@@ -1621,24 +1689,15 @@ class QRStudioApp(customtkinter.CTk):
         if not path:
             return
         try:
-            items = []
-            with open(path, "r", encoding="utf-8-sig") as fh:
-                if path.lower().endswith(".csv"):
-                    reader = csv.reader(fh)
-                    for row in reader:
-                        if row and row[0].strip():
-                            items.append(row[0].strip())
-                else:
-                    for raw in fh:
-                        if raw.strip():
-                            items.append(raw.strip())
+            entries = bulk_export.import_bulk_file(path)
             txt_widget = self.form_entries.get("bulk_text")
-            if txt_widget and items:
+            if txt_widget and entries:
+                lines_fmt = [f"{lbl} | {val}" if lbl else val for lbl, val in entries]
                 txt_widget.delete("1.0", "end")
-                txt_widget.insert("1.0", "\n".join(items))
+                txt_widget.insert("1.0", "\n".join(lines_fmt))
                 self._on_bulk_text_changed()
-                self._show_toast(f"{len(items)} elementos importados correctamente.", level="ok")
-            elif not items:
+                self._show_toast(f"{len(entries)} elementos importados correctamente.", level="ok")
+            elif not entries:
                 self._show_toast("El archivo seleccionado no contiene líneas válidas.", level="warn")
         except Exception as exc:
             self._show_toast(f"No se pudo leer el archivo: {exc}", level="error")
@@ -1680,9 +1739,11 @@ class QRStudioApp(customtkinter.CTk):
             return widget.get("1.0", "end-1c").strip()
         return widget.get().strip()
 
+    def _get_bulk_entries(self) -> list[tuple[str | None, str]]:
+        return bulk_export.parse_bulk_entries(self._get_form_value("bulk_text"))
+
     def _get_bulk_lines(self) -> list[str]:
-        raw = self._get_form_value("bulk_text")
-        return [ln.strip() for ln in raw.splitlines() if ln.strip()]
+        return [payload for _lbl, payload in self._get_bulk_entries()]
 
     def _get_current_payload_state(self) -> tuple[str, str]:
         """Retorna (payload_str, validation_error)."""
@@ -2015,12 +2076,20 @@ class QRStudioApp(customtkinter.CTk):
 
         # Estado de Bulk
         if self.current_payload_type == "Bulk":
-            count = len(self._get_bulk_lines())
+            count = len(self._get_bulk_entries())
             if hasattr(self, "bulk_count_lbl") and self.bulk_count_lbl.winfo_exists():
                 self.bulk_count_lbl.configure(text=f"{count} elemento{'s' if count != 1 else ''}")
-            self.save_btn.configure(text=f"Exportar lote ({count})" if count else "Exportar lote")
+            if self._bulk_running:
+                self.save_btn.configure(state="disabled", text="Exportando lote...")
+            else:
+                self.save_btn.configure(
+                    state="normal", text=f"Exportar lote ({count})" if count else "Exportar lote"
+                )
         else:
-            self.save_btn.configure(text="Guardar QR")
+            self.save_btn.configure(
+                state="disabled" if self._bulk_running else "normal",
+                text="Guardar QR",
+            )
 
     def _choose_color(self, target: str):
         initial_map = {
@@ -2204,7 +2273,7 @@ class QRStudioApp(customtkinter.CTk):
         self.toast_frame.configure(fg_color=bg, border_color=border)
         self.toast_icon_lbl.configure(image=icon_img)
         self.toast_msg_lbl.configure(text=message, text_color=fg)
-        self.toast_frame.pack(fill="x", padx=16, pady=(0, 6), before=self.copy_btn.master)
+        self.toast_frame.pack(fill="x", padx=16, pady=(0, 6), before=self.actions_frame)
 
         self._toast_after_id = self.after(duration, self._hide_toast)
 
@@ -2244,41 +2313,150 @@ class QRStudioApp(customtkinter.CTk):
         except Exception as exc:
             self._show_toast(f"Error al copiar: {exc}", level="error")
 
+    def _verify_scan_action(self):
+        data_str, validation_err = self._get_current_payload_state()
+        if validation_err:
+            self._show_toast(validation_err, level="warn")
+            return
+        if not data_str:
+            self._show_toast("Primero ingresa contenido para probar el escaneo.", level="warn")
+            return
+        try:
+            test_img = qrDinamico.makeQRDinamico(data=data_str, **self._build_render_kwargs(600))
+            report = verifier.verify_qr_image(test_img, expected_data=data_str)
+            if not report["available"]:
+                self._show_toast(report["message"], level="warn")
+            elif report["matches"]:
+                self._show_toast(report["message"], level="ok")
+            elif report["decoded"]:
+                self._show_toast(report["message"], level="warn")
+            else:
+                self._show_toast(report["message"], level="error")
+        except Exception as exc:
+            self._show_toast(f"No se pudo verificar el escaneo: {exc}", level="error")
+
+    def _cancel_bulk_export(self):
+        if self._bulk_cancel_event is not None:
+            self._bulk_cancel_event.set()
+            self.bulk_cancel_btn.configure(state="disabled")
+            self.bulk_progress_lbl.configure(text="Cancelando lote...")
+
+    def _on_close(self):
+        if self._bulk_cancel_event is not None:
+            self._bulk_cancel_event.set()
+        if self._bulk_poll_after_id is not None:
+            self.after_cancel(self._bulk_poll_after_id)
+            self._bulk_poll_after_id = None
+        self.destroy()
+
+    def _start_bulk_export_thread(self, entries: list[tuple[str | None, str]], dir_path: str, fmt: str):
+        self._bulk_running = True
+        self._bulk_cancel_event = threading.Event()
+        self._bulk_queue = queue.Queue()
+        total = len(entries)
+        self.bulk_progress_bar.set(0)
+        self.bulk_progress_lbl.configure(text=f"Exportando 0 / {total}...")
+        self.bulk_cancel_btn.configure(state="normal")
+        self.bulk_progress_frame.pack(fill="x", padx=16, pady=(0, 6), before=self.actions_frame)
+        self._refresh_contextual_states()
+
+        res_px = self._parse_target_resolution()
+        render_kwargs = self._build_render_kwargs(res_px)
+        svg_kwargs = self._build_render_kwargs(None)
+        cancel_ev = self._bulk_cancel_event
+        msg_queue = self._bulk_queue
+
+        def on_progress(done: int, tot: int, _fname: str):
+            msg_queue.put(("progress", done, tot))
+
+        def _worker():
+            try:
+                summary = bulk_export.run_bulk_export(
+                    entries=entries,
+                    dir_path=dir_path,
+                    fmt=fmt,
+                    render_kwargs=render_kwargs,
+                    svg_kwargs=svg_kwargs,
+                    cancel_event=cancel_ev,
+                    on_progress=on_progress,
+                )
+                msg_queue.put(("done", summary))
+            except Exception as exc:
+                msg_queue.put(("error", str(exc)))
+
+        self._bulk_thread = threading.Thread(target=_worker, daemon=True)
+        self._bulk_thread.start()
+        self._poll_bulk_queue(dir_path, fmt)
+
+    def _poll_bulk_queue(self, dir_path: str, fmt: str):
+        self._bulk_poll_after_id = None
+        if not self.winfo_exists() or self._bulk_queue is None:
+            return
+
+        finished = False
+        while True:
+            try:
+                msg = self._bulk_queue.get_nowait()
+            except queue.Empty:
+                break
+
+            kind = msg[0]
+            if kind == "progress":
+                done, tot = msg[1], msg[2]
+                self.bulk_progress_bar.set(done / float(tot) if tot else 1.0)
+                self.bulk_progress_lbl.configure(text=f"Exportando {done} / {tot}...")
+            elif kind == "done":
+                self._on_bulk_finished(msg[1], dir_path, fmt)
+                finished = True
+            elif kind == "error":
+                self._on_bulk_error(msg[1])
+                finished = True
+
+        if not finished and self._bulk_running:
+            self._bulk_poll_after_id = self.after(40, lambda: self._poll_bulk_queue(dir_path, fmt))
+
+    def _on_bulk_finished(self, summary: dict, dir_path: str, fmt: str):
+        self._bulk_running = False
+        self._bulk_cancel_event = None
+        if self.bulk_progress_frame.winfo_ismapped():
+            self.bulk_progress_frame.pack_forget()
+        self._refresh_contextual_states()
+        exported = summary["exported"]
+        total = summary["total"]
+        if summary["cancelled"]:
+            self._show_toast(
+                f"Lote cancelado ({exported} de {total} archivos {fmt} guardados).",
+                level="warn",
+            )
+        else:
+            self._show_toast(
+                f"Lote de {exported} códigos QR ({fmt}) guardado en {os.path.basename(dir_path)}.",
+                level="ok",
+            )
+
+    def _on_bulk_error(self, error_msg: str):
+        self._bulk_running = False
+        self._bulk_cancel_event = None
+        if self.bulk_progress_frame.winfo_ismapped():
+            self.bulk_progress_frame.pack_forget()
+        self._refresh_contextual_states()
+        self._show_toast(f"Error al exportar el lote: {error_msg}", level="error")
+
     def _save_qr_action(self):
         fmt = self.export_format.get().upper()
 
         if self.current_payload_type == "Bulk":
-            lines = self._get_bulk_lines()
-            if not lines:
+            if self._bulk_running:
+                self._show_toast("Ya hay una exportación por lotes en curso.", level="warn")
+                return
+            entries = self._get_bulk_entries()
+            if not entries:
                 self._show_toast("Agrega al menos una línea válida antes de exportar el lote.", level="warn")
                 return
             dir_path = filedialog.askdirectory(title="Selecciona la carpeta para exportar el lote de QRs")
             if not dir_path:
                 return
-            try:
-                ext_map = {"PNG": ".png", "JPEG": ".jpg", "SVG": ".svg", "PDF": ".pdf"}
-                ext = ext_map.get(fmt, ".png")
-                res_px = self._parse_target_resolution()
-                kwargs = self._build_render_kwargs(res_px)
-                svg_kwargs = self._build_render_kwargs(None)
-                for idx, line in enumerate(lines, 1):
-                    out_file = os.path.join(dir_path, f"qr_lote_{idx:03d}{ext}")
-                    try:
-                        if fmt == "SVG":
-                            ok = qrDinamico.save_qr_as_svg(line, out_file, **svg_kwargs)
-                            if not ok:
-                                raise RuntimeError(f"No se pudo guardar {os.path.basename(out_file)}")
-                        else:
-                            q_img = qrDinamico.makeQRDinamico(data=line, **kwargs)
-                            self._save_pil_to_path(q_img, out_file, fmt)
-                    except Exception as line_exc:
-                        raise RuntimeError(f"Error en la línea {idx}: {line_exc}") from line_exc
-                self._show_toast(
-                    f"Lote de {len(lines)} códigos QR ({fmt}) guardado en {os.path.basename(dir_path)}.",
-                    level="ok",
-                )
-            except Exception as exc:
-                self._show_toast(f"Error al exportar el lote: {exc}", level="error")
+            self._start_bulk_export_thread(entries, dir_path, fmt)
             return
 
         data_str, validation_err = self._get_current_payload_state()

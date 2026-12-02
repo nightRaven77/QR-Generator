@@ -167,6 +167,13 @@ def _draw_icon(name: str, color_rgba: tuple[int, int, int, int], size: int) -> I
         line([(4.5, 4.5), (19.5, 19.5)])
     elif name == "spark":
         line([(12, 3.5), (14, 10), (20.5, 12), (14, 14), (12, 20.5), (10, 14), (3.5, 12), (10, 10), (12, 3.5)])
+    elif name == "scan":
+        # Esquinas de encuadre + haz horizontal de lectura QR
+        line([(4, 8.5), (4, 4), (8.5, 4)])
+        line([(15.5, 4), (20, 4), (20, 8.5)])
+        line([(4, 15.5), (4, 20), (8.5, 20)])
+        line([(15.5, 20), (20, 20), (20, 15.5)])
+        line([(6.5, 12), (17.5, 12)])
 
     return img.resize((size, size), Image.Resampling.LANCZOS)
 
