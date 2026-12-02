@@ -62,6 +62,52 @@ class TestPayloads(unittest.TestCase):
         uri = payloads.format_bitcoin("1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa", "0.01", "Pago QR")
         self.assertEqual(uri, "bitcoin:1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa?amount=0.01&label=Pago%20QR")
 
+    def test_preventive_validators(self):
+        # URL
+        self.assertEqual(payloads.validate_url(""), (True, ""))
+        self.assertEqual(payloads.validate_url("nightraven.studio/app"), (True, ""))
+        self.assertEqual(payloads.validate_url("http://localhost:8000"), (True, ""))
+        self.assertFalse(payloads.validate_url("sin-dominio")[0])
+        self.assertFalse(payloads.validate_url("https://mi sitio.com")[0])
+
+        # Email
+        self.assertEqual(payloads.validate_email(""), (True, ""))
+        self.assertEqual(payloads.validate_email("contacto@nightraven.studio"), (True, ""))
+        self.assertFalse(payloads.validate_email("correo-invalido")[0])
+
+        # Phone
+        self.assertEqual(payloads.validate_phone(""), (True, ""))
+        self.assertEqual(payloads.validate_phone("+52 55 1234 5678"), (True, ""))
+        self.assertFalse(payloads.validate_phone("12345")[0])
+        self.assertFalse(payloads.validate_phone("1234567890123456")[0])
+
+        # Wi-Fi
+        self.assertEqual(payloads.validate_wifi("", "123", "WPA"), (True, ""))
+        self.assertEqual(payloads.validate_wifi("Oficina", "12345678", "WPA"), (True, ""))
+        self.assertFalse(payloads.validate_wifi("Oficina", "12345", "WPA")[0])
+        self.assertEqual(payloads.validate_wifi("Oficina", "123", "NOPASS"), (True, ""))
+        self.assertFalse(payloads.validate_wifi("Oficina", "1234", "WEP")[0])
+
+        # vCalendar dates
+        self.assertEqual(payloads.validate_vcalendar_dates("2026-11-15T10:00", "2026-11-15T11:00"), (True, ""))
+        self.assertFalse(payloads.validate_vcalendar_dates("fecha-mal", "")[0])
+        self.assertFalse(payloads.validate_vcalendar_dates("2026-11-15T12:00", "2026-11-15T10:00")[0])
+
+        # Bitcoin
+        self.assertEqual(payloads.validate_bitcoin("1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa", "0.05"), (True, ""))
+        self.assertEqual(payloads.validate_bitcoin("bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4", ""), (True, ""))
+        self.assertFalse(payloads.validate_bitcoin("direccion_mala", "0.05")[0])
+        self.assertFalse(payloads.validate_bitcoin("1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa", "-1")[0])
+
+        # vCard
+        self.assertEqual(payloads.validate_vcard("+525512345678", "a@b.mx", "https://a.mx"), (True, "", ""))
+        ok_vc, _msg, field = payloads.validate_vcard("123", "a@b.mx", "https://a.mx")
+        self.assertFalse(ok_vc)
+        self.assertEqual(field, "phone")
+        ok_vc2, _msg2, field2 = payloads.validate_vcard("", "mal-correo", "")
+        self.assertFalse(ok_vc2)
+        self.assertEqual(field2, "email")
+
 
 if __name__ == "__main__":
     unittest.main()

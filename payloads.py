@@ -1,6 +1,13 @@
 """Formateadores y validadores de payloads para códigos QR."""
 
+import math
+import re
 import urllib.parse
+from datetime import datetime
+
+_EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]{2,}$")
+_BTC_LEGACY_RE = re.compile(r"^[13][a-km-zA-HJ-NP-Z1-9]{25,34}$")
+_BTC_BECH32_RE = re.compile(r"^(bc1|tb1)[a-zA-HJ-NP-Z0-9]{11,71}$", re.IGNORECASE)
 
 
 def _clean_line(value: str) -> str:
@@ -206,3 +213,118 @@ def format_bitcoin(address: str, amount: str = "", label: str = "") -> str:
     query = "&".join(params)
     addr = address.strip()
     return f"bitcoin:{addr}?{query}" if query else f"bitcoin:{addr}"
+
+
+def validate_url(url: str) -> tuple[bool, str]:
+    """Valida una URL verificando esquema/dominio válido y ausencia de espacios."""
+    cleaned = (url or "").strip()
+    if not cleaned:
+        return True, ""
+    if any(ch.isspace() for ch in cleaned):
+        return False, "La URL no debe contener espacios."
+    try:
+        parsed = urllib.parse.urlparse(format_url(cleaned))
+        host = parsed.hostname or ""
+    except ValueError:
+        return False, "La URL ingresada no tiene un formato válido."
+    if not host or host.startswith(".") or host.endswith(".") or ".." in host:
+        return False, "URL no válida: incluye un dominio válido (ej. https://ejemplo.com)."
+    if host.lower() != "localhost" and "." not in host:
+        return False, "URL no válida: incluye un dominio válido (ej. https://ejemplo.com)."
+    return True, ""
+
+
+def validate_email(email: str) -> tuple[bool, str]:
+    """Valida formato básico usuario@dominio.tld para correos electrónicos."""
+    cleaned = (email or "").strip()
+    if not cleaned:
+        return True, ""
+    if not _EMAIL_RE.match(cleaned):
+        return False, "Correo electrónico no válido (ej. nombre@dominio.com)."
+    return True, ""
+
+
+def validate_phone(phone: str) -> tuple[bool, str]:
+    """Valida cantidad mínima y máxima de dígitos en un número telefónico."""
+    cleaned = (phone or "").strip()
+    if not cleaned:
+        return True, ""
+    digits = sum(1 for c in cleaned if c.isdigit())
+    if not (7 <= digits <= 15):
+        return False, "Ingresa un teléfono válido (7 a 15 dígitos, ej. +5215512345678)."
+    return True, ""
+
+
+def validate_wifi(ssid: str, password: str, security: str) -> tuple[bool, str]:
+    """Valida longitud mínima de clave Wi-Fi según el cifrado elegido."""
+    if not (ssid or "").strip():
+        return True, ""
+    raw_sec = (security or "NOPASS").strip().upper()
+    if raw_sec in ("NONE", "NOPASS", "SIN CLAVE", "SIN CLAVE (NINGUNA)"):
+        sec = "NOPASS"
+    elif "WPA" in raw_sec:
+        sec = "WPA"
+    elif "WEP" in raw_sec:
+        sec = "WEP"
+    else:
+        sec = raw_sec
+
+    pw = password or ""
+    if sec == "WPA" and 0 < len(pw) < 8:
+        return False, "WPA/WPA2 requiere al menos 8 caracteres en la contraseña."
+    if sec == "WEP" and pw and len(pw) not in (5, 10, 13, 26):
+        return False, "WEP requiere 5 o 13 caracteres (o 10/26 dígitos hex)."
+    return True, ""
+
+
+def validate_vcalendar_dates(start_iso: str, end_iso: str) -> tuple[bool, str]:
+    """Valida fechas ISO de inicio y fin para eventos vCalendar."""
+    start_s = (start_iso or "").strip()
+    end_s = (end_iso or "").strip()
+    start_dt = None
+    end_dt = None
+    try:
+        if start_s:
+            start_dt = datetime.fromisoformat(start_s)
+        if end_s:
+            end_dt = datetime.fromisoformat(end_s)
+    except ValueError:
+        return False, "Formato de fecha inválido. Usa YYYY-MM-DDTHH:MM."
+    if start_dt and end_dt and end_dt < start_dt:
+        return False, "La fecha de fin no puede ser anterior a la de inicio."
+    return True, ""
+
+
+def validate_bitcoin(address: str, amount: str = "") -> tuple[bool, str]:
+    """Valida formato de dirección Bitcoin (Legacy/Bech32) y monto positivo."""
+    addr = (address or "").strip()
+    if not addr:
+        return True, ""
+    if not (_BTC_LEGACY_RE.match(addr) or _BTC_BECH32_RE.match(addr)):
+        return False, "Dirección Bitcoin no válida (debe iniciar con 1, 3 o bc1)."
+    amt_s = (amount or "").strip()
+    if amt_s:
+        try:
+            val = float(amt_s)
+        except ValueError:
+            return False, "El monto BTC debe ser un número mayor que 0."
+        if not math.isfinite(val) or val <= 0.0:
+            return False, "El monto BTC debe ser un número mayor que 0."
+    return True, ""
+
+
+def validate_vcard(phone: str = "", email: str = "", url: str = "") -> tuple[bool, str, str]:
+    """Valida los campos estructurados de vCard devolviendo (ok, mensaje, campo)."""
+    if (phone or "").strip():
+        ok, err = validate_phone(phone)
+        if not ok:
+            return False, err, "phone"
+    if (email or "").strip():
+        ok, err = validate_email(email)
+        if not ok:
+            return False, err, "email"
+    if (url or "").strip():
+        ok, err = validate_url(url)
+        if not ok:
+            return False, err, "url"
+    return True, "", ""

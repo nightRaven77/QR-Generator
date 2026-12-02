@@ -1,5 +1,6 @@
 """Script de empaquetado y firma de NightRaven · QR Studio con PyInstaller."""
 
+import json
 import os
 import subprocess
 import sys
@@ -23,12 +24,44 @@ except ImportError:
         sys.exit(1)
 
 # --- CONFIGURACIÓN ---
-APP_NAME = "QRGenerator"
-BUNDLE_ID = "com.erickmejia.qrgenerator"
+DEFAULT_APP_NAME = "QRGenerator"
+DEFAULT_BUNDLE_ID = "com.erickmejia.qrgenerator"
 MAIN_SCRIPT = "main.py"
-ICON_FILE = "media/favicon.ico"
-MACOS_ICON_FILE = "media/app-icon.icns"
+DEFAULT_ICON_FILE = "media/favicon.ico"
+DEFAULT_MACOS_ICON_FILE = "media/app-icon.icns"
+BRAND_CONFIG_FILE = "brand.json"
 VERSION_TXT = "file_version_info.txt"
+
+
+def load_brand_build_config():
+    """Lee brand.json si existe para personalizar nombre, bundle ID, iconos y firma."""
+    cfg = {
+        "app_name": DEFAULT_APP_NAME,
+        "bundle_id": DEFAULT_BUNDLE_ID,
+        "icon_win": DEFAULT_ICON_FILE,
+        "icon_mac": DEFAULT_MACOS_ICON_FILE,
+        "footer_signature": "",
+        "window_title": "NightRaven · QR Studio",
+    }
+    if os.path.isfile(BRAND_CONFIG_FILE):
+        try:
+            with open(BRAND_CONFIG_FILE, "r", encoding="utf-8") as fh:
+                raw = json.load(fh)
+            if isinstance(raw, dict):
+                for key in cfg:
+                    val = raw.get(key)
+                    if isinstance(val, str) and val.strip():
+                        cfg[key] = val.strip()
+        except (OSError, json.JSONDecodeError):
+            pass
+    return cfg
+
+
+_BRAND_BUILD_CFG = load_brand_build_config()
+APP_NAME = _BRAND_BUILD_CFG["app_name"]
+BUNDLE_ID = _BRAND_BUILD_CFG["bundle_id"]
+ICON_FILE = _BRAND_BUILD_CFG["icon_win"]
+MACOS_ICON_FILE = _BRAND_BUILD_CFG["icon_mac"]
 
 
 def read_pyproject():
@@ -56,9 +89,9 @@ def create_raw_version_file(proj_data):
     PyInstaller decodifica los archivos de versión en UTF-8.
     """
     version_str = proj_data.get("version", "0.0.0.0")
-    description = proj_data.get("description", "NightRaven · QR Studio")
+    description = proj_data.get("description", _BRAND_BUILD_CFG["window_title"])
     author = get_author(proj_data)
-    signature = f"{author} · NightRaven"
+    signature = _BRAND_BUILD_CFG["footer_signature"] or f"{author} · NightRaven"
 
     ver_parts = version_str.split(".")
     while len(ver_parts) < 4:
@@ -138,7 +171,9 @@ def run_pyinstaller():
 
     add_data_arg = []
     if os.path.exists("media"):
-        add_data_arg = [f"--add-data=media{os.pathsep}media"]
+        add_data_arg.append(f"--add-data=media{os.pathsep}media")
+    if os.path.isfile(BRAND_CONFIG_FILE):
+        add_data_arg.append(f"--add-data={BRAND_CONFIG_FILE}{os.pathsep}.")
 
     # Base de argumentos: --noupx y --clean evitan falsos positivos de antivirus
     command = [

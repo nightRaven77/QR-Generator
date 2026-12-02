@@ -7,6 +7,8 @@ import sys
 import uuid
 from datetime import datetime
 
+from PIL import Image
+
 SCHEMA_VERSION = 1
 MAX_HISTORY_ITEMS = 20
 
@@ -17,6 +19,7 @@ DEFAULT_SETTINGS = {
     "export_format": "PNG",
     "target_resolution": "1200px",
     "design": {},
+    "brand_override": {},
 }
 
 
@@ -77,6 +80,8 @@ class StudioStorage:
                 merged[key] = raw[key]
         if isinstance(raw.get("design"), dict):
             merged["design"] = copy.deepcopy(raw["design"])
+        if isinstance(raw.get("brand_override"), dict):
+            merged["brand_override"] = copy.deepcopy(raw["brand_override"])
         return merged
 
     def save_settings(self, settings: dict) -> None:
@@ -88,8 +93,40 @@ class StudioStorage:
                     payload[key] = settings[key]
             if isinstance(settings.get("design"), dict):
                 payload["design"] = copy.deepcopy(settings["design"])
+            if isinstance(settings.get("brand_override"), dict):
+                payload["brand_override"] = copy.deepcopy(settings["brand_override"])
         payload["schema_version"] = SCHEMA_VERSION
         self._write_json_atomic(self.settings_path, payload)
+
+    def save_custom_brand_logo(self, source_path: str) -> str:
+        """Valida y guarda atómicamente el logotipo personalizado de marca en PNG RGBA."""
+        if not source_path or not os.path.isfile(source_path):
+            raise FileNotFoundError("No se encontró el archivo de logotipo seleccionado.")
+        os.makedirs(self.base_dir, exist_ok=True)
+        target_path = os.path.join(self.base_dir, "custom_brand_logo.png")
+        tmp_path = f"{target_path}.{uuid.uuid4().hex}.tmp"
+        try:
+            with Image.open(source_path) as im:
+                rgba = im.convert("RGBA")
+                rgba.save(tmp_path, format="PNG")
+            os.replace(tmp_path, target_path)
+            return target_path
+        except Exception:
+            if os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
+            raise
+
+    def clear_custom_brand_logo(self) -> None:
+        """Elimina el logotipo personalizado guardado localmente si existe."""
+        target_path = os.path.join(self.base_dir, "custom_brand_logo.png")
+        if os.path.exists(target_path):
+            try:
+                os.remove(target_path)
+            except OSError:
+                pass
 
     # -----------------------------------------------------------------
     # PRESETS PERSONALIZADOS

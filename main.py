@@ -1,5 +1,6 @@
 """Interfaz gráfica principal de NightRaven · QR Studio."""
 
+import copy
 import os
 import queue
 import sys
@@ -10,6 +11,12 @@ from tkinter import colorchooser, filedialog
 import customtkinter
 from PIL import Image, ImageTk
 
+try:
+    from PIL import ImageGrab
+except ImportError:
+    ImageGrab = None
+
+import brand
 import bulk_export
 import icons
 import payloads
@@ -102,11 +109,14 @@ class QRStudioApp(customtkinter.CTk):
         super().__init__()
 
         self.storage = storage.StudioStorage(base_dir=storage_dir)
+        self.base_brand = brand.load_base_brand(get_asset_path("brand.json"))
+        self.brand_override = {}
+        self.brand_cfg = brand.resolve_effective_brand(self.base_brand, self.brand_override)
         self.appearance_mode = "Dark"
         self.fonts = theme.FontResolver()
         self.icons = icons.IconLibrary()
 
-        self.title("NightRaven · QR Studio")
+        self.title(self.brand_cfg["window_title"])
         self.geometry("1180x780")
         self.minsize(980, 680)
         self.configure(fg_color=theme.BG_APP)
@@ -165,6 +175,7 @@ class QRStudioApp(customtkinter.CTk):
         self._render_after_id = None
         self._toast_after_id = None
         self._brand_mark_image = None
+        self._quick_brand_mark_image = None
         self._app_icon_photo = None
         self._qr_ctk_image = None
         self._nightraven_logo_active = False
@@ -174,7 +185,9 @@ class QRStudioApp(customtkinter.CTk):
         self._bulk_poll_after_id = None
         self._bulk_running = False
         self.history_window = None
+        self.brand_window = None
         self.custom_preset_btns = {}
+        self._last_invalid_fields: set[str] = set()
         self.protocol("WM_DELETE_WINDOW", self._on_close)
 
         self._setup_layout()
@@ -208,20 +221,43 @@ class QRStudioApp(customtkinter.CTk):
         except Exception:
             pass
 
-    def _load_brand_mark_ctk(self) -> customtkinter.CTkImage | None:
-        dark_path = get_asset_path("media/brand/renders/nightraven-mark-dark.png")
-        light_path = get_asset_path("media/brand/renders/nightraven-mark-light.png")
+    def _accent_color(self) -> str:
+        return self.brand_cfg.get("accent_color", theme.AZURE)
+
+    def _accent_hover(self) -> str:
+        return self.brand_cfg.get("accent_hover", theme.AZURE_HOVER)
+
+    def _load_brand_mark_ctk(self, size: tuple[int, int] = (36, 36)) -> customtkinter.CTkImage | None:
+        if self.brand_cfg.get("has_custom_logo") and self.brand_cfg.get("custom_logo_path"):
+            custom_path = self.brand_cfg["custom_logo_path"]
+            try:
+                custom_im = Image.open(custom_path).convert("RGBA")
+                img = customtkinter.CTkImage(light_image=custom_im, dark_image=custom_im, size=size)
+                if size == (36, 36):
+                    self._brand_mark_image = img
+                else:
+                    self._quick_brand_mark_image = img
+                return img
+            except Exception:
+                return None
+
+        dark_path = get_asset_path(self.brand_cfg.get("logo_dark_path", "media/brand/renders/nightraven-mark-dark.png"))
+        light_path = get_asset_path(self.brand_cfg.get("logo_light_path", "media/brand/renders/nightraven-mark-light.png"))
         if not (os.path.exists(dark_path) and os.path.exists(light_path)):
             return None
         try:
             dark_im = Image.open(dark_path).convert("RGBA")
             light_im = Image.open(light_path).convert("RGBA")
-            self._brand_mark_image = customtkinter.CTkImage(
+            img = customtkinter.CTkImage(
                 light_image=light_im,
                 dark_image=dark_im,
-                size=(36, 36),
+                size=size,
             )
-            return self._brand_mark_image
+            if size == (36, 36):
+                self._brand_mark_image = img
+            else:
+                self._quick_brand_mark_image = img
+            return img
         except Exception:
             return None
 
@@ -252,35 +288,49 @@ class QRStudioApp(customtkinter.CTk):
         topbar.grid_columnconfigure(1, weight=1)
 
         # Contenedor del mark con área libre >= 10%
-        mark_ctk = self._load_brand_mark_ctk()
+        mark_ctk = self._load_brand_mark_ctk(size=(36, 36))
         mark_box = customtkinter.CTkFrame(topbar, fg_color="transparent")
         mark_box.grid(row=0, column=0, padx=(14, 10), pady=8)
 
-        if mark_ctk:
-            mark_lbl = customtkinter.CTkLabel(mark_box, text="", image=mark_ctk)
-            mark_lbl.pack(padx=4, pady=4)
+        self.topbar_mark_lbl = customtkinter.CTkLabel(mark_box, text="", image=mark_ctk)
+        self.topbar_mark_lbl.pack(padx=4, pady=4)
 
         brand_text = customtkinter.CTkFrame(topbar, fg_color="transparent")
         brand_text.grid(row=0, column=1, sticky="w", pady=8)
 
-        title_lbl = customtkinter.CTkLabel(
+        self.topbar_title_lbl = customtkinter.CTkLabel(
             brand_text,
-            text="NightRaven · QR Studio",
+            text=self.brand_cfg["window_title"],
             font=self.fonts.font("title"),
             text_color=theme.TEXT_PRIMARY,
         )
-        title_lbl.pack(anchor="w")
+        self.topbar_title_lbl.pack(anchor="w")
 
-        sub_lbl = customtkinter.CTkLabel(
+        self.topbar_sub_lbl = customtkinter.CTkLabel(
             brand_text,
-            text="Generador profesional de códigos QR · Validación de contraste WCAG",
+            text=self.brand_cfg["topbar_tagline"],
             font=self.fonts.font("caption"),
             text_color=theme.TEXT_SECONDARY,
         )
-        sub_lbl.pack(anchor="w")
+        self.topbar_sub_lbl.pack(anchor="w")
 
         actions_box = customtkinter.CTkFrame(topbar, fg_color="transparent")
         actions_box.grid(row=0, column=2, padx=(8, 14), pady=8)
+
+        self.brand_btn = customtkinter.CTkButton(
+            actions_box,
+            text="Marca",
+            image=self.icons.get("brand", "surface", 15),
+            compound="left",
+            font=self.fonts.font("label"),
+            height=theme.CONTROL_HEIGHT,
+            corner_radius=theme.RADIUS_CONTROL,
+            fg_color=theme.BG_CONTROL,
+            hover_color=theme.BG_CONTROL_HOVER,
+            text_color=theme.TEXT_PRIMARY,
+            command=self._open_brand_window,
+        )
+        self.brand_btn.pack(side="left", padx=(0, 8))
 
         self.history_btn = customtkinter.CTkButton(
             actions_box,
@@ -442,7 +492,33 @@ class QRStudioApp(customtkinter.CTk):
             border_width=1,
             border_color=theme.BORDER_SUBTLE,
         )
-        self.payload_form_frame.pack(fill="x", padx=12, pady=(0, 16))
+        self.payload_form_frame.pack(fill="x", padx=12, pady=(0, 8))
+
+        # Banner de validación preventiva inline (oculto salvo error de campo)
+        self.form_validation_banner = customtkinter.CTkFrame(
+            self.sidebar_scroll,
+            fg_color=theme.STATUS_ERR_BG,
+            corner_radius=theme.RADIUS_CONTROL,
+            border_width=1,
+            border_color=theme.STATUS_ERR_BORDER,
+        )
+        val_inner = customtkinter.CTkFrame(self.form_validation_banner, fg_color="transparent")
+        val_inner.pack(fill="x", padx=10, pady=7)
+        customtkinter.CTkLabel(
+            val_inner,
+            text="",
+            image=self.icons.get("error", "accent", 15),
+        ).pack(side="left", padx=(0, 8))
+        self.form_validation_lbl = customtkinter.CTkLabel(
+            val_inner,
+            text="",
+            font=self.fonts.font("label"),
+            text_color=theme.STATUS_ERR_TEXT,
+            anchor="w",
+            justify="left",
+            wraplength=460,
+        )
+        self.form_validation_lbl.pack(side="left", fill="x", expand=True)
 
         # --- SECCIÓN 02: ESTUDIO DE DISEÑO ---
         sec2_hdr = customtkinter.CTkFrame(self.sidebar_scroll, fg_color="transparent")
@@ -515,8 +591,8 @@ class QRStudioApp(customtkinter.CTk):
         for name, btn in self.studio_tab_btns.items():
             if name == tab_name:
                 btn.configure(
-                    fg_color=theme.AZURE,
-                    hover_color=theme.AZURE_HOVER,
+                    fg_color=self._accent_color(),
+                    hover_color=self._accent_hover(),
                     text_color=theme.TEXT_ON_ACCENT,
                 )
             else:
@@ -829,18 +905,18 @@ class QRStudioApp(customtkinter.CTk):
         )
         swap_btn.grid(row=0, column=0, padx=(0, 4), sticky="ew")
 
-        nr_btn = customtkinter.CTkButton(
+        self.apply_brand_palette_btn = customtkinter.CTkButton(
             actions_row,
-            text="Aplicar paleta NightRaven",
+            text=f"Aplicar paleta {self.brand_cfg['brand_name']}",
             font=self.fonts.font("label"),
             height=theme.CONTROL_HEIGHT,
             corner_radius=theme.RADIUS_CONTROL,
             fg_color=theme.BG_CONTROL,
             hover_color=theme.BG_CONTROL_HOVER,
             text_color=theme.TEXT_PRIMARY,
-            command=lambda: self._apply_preset_theme("NightRaven"),
+            command=self._apply_active_brand_palette,
         )
-        nr_btn.grid(row=0, column=1, padx=(4, 0), sticky="ew")
+        self.apply_brand_palette_btn.grid(row=0, column=1, padx=(4, 0), sticky="ew")
 
     def _build_tab_logo(self, parent):
         top_row = customtkinter.CTkFrame(parent, fg_color="transparent")
@@ -859,7 +935,22 @@ class QRStudioApp(customtkinter.CTk):
             text_color=theme.TEXT_PRIMARY,
             command=self._upload_custom_logo,
         )
-        upload_btn.pack(side="left", padx=(0, 8))
+        upload_btn.pack(side="left", padx=(0, 6))
+
+        paste_btn = customtkinter.CTkButton(
+            top_row,
+            text="Pegar logo",
+            image=self.icons.get("copy", "surface", 15),
+            compound="left",
+            font=self.fonts.font("label"),
+            height=theme.CONTROL_HEIGHT,
+            corner_radius=theme.RADIUS_CONTROL,
+            fg_color=theme.BG_CONTROL,
+            hover_color=theme.BG_CONTROL_HOVER,
+            text_color=theme.TEXT_PRIMARY,
+            command=self._paste_logo_from_clipboard,
+        )
+        paste_btn.pack(side="left", padx=(0, 6))
 
         self.remove_logo_btn = customtkinter.CTkButton(
             top_row,
@@ -897,31 +988,32 @@ class QRStudioApp(customtkinter.CTk):
         brands_frame.pack(fill="x", pady=(0, 10))
 
         self.brand_logo_entries = []
-        # Botón rápido del mark oficial NightRaven (elige versión claro/oscuro según el fondo del QR)
-        nr_dark = get_asset_path("media/brand/renders/nightraven-mark-dark.png")
-        nr_light = get_asset_path("media/brand/renders/nightraven-mark-light.png")
-        if os.path.exists(nr_dark) and os.path.exists(nr_light):
-            try:
-                pil_nr_d = Image.open(nr_dark).convert("RGBA")
-                pil_nr_l = Image.open(nr_light).convert("RGBA")
-                ctk_nr = customtkinter.CTkImage(light_image=pil_nr_l, dark_image=pil_nr_d, size=(22, 22))
-                nr_btn = customtkinter.CTkButton(
-                    brands_frame,
-                    image=ctk_nr,
-                    text="",
-                    width=40,
-                    height=38,
-                    corner_radius=theme.RADIUS_CONTROL,
-                    border_width=1,
-                    border_color=theme.BORDER_SUBTLE,
-                    fg_color=theme.BG_INPUT,
-                    hover_color=theme.BG_CONTROL_HOVER,
-                    command=self._set_nightraven_brand_logo,
-                )
-                nr_btn.pack(side="left", padx=3)
-                self.brand_logo_entries.append((nr_btn, {nr_light, nr_dark}))
-            except Exception:
-                pass
+        self.quick_brand_logo_btn = None
+        # Botón rápido del mark de marca activa (NightRaven o logo personalizado)
+        quick_ctk = self._load_brand_mark_ctk(size=(22, 22))
+        nr_dark = get_asset_path(self.brand_cfg.get("logo_dark_path", "media/brand/renders/nightraven-mark-dark.png"))
+        nr_light = get_asset_path(self.brand_cfg.get("logo_light_path", "media/brand/renders/nightraven-mark-light.png"))
+        if quick_ctk is not None:
+            self.quick_brand_logo_btn = customtkinter.CTkButton(
+                brands_frame,
+                image=quick_ctk,
+                text="",
+                width=40,
+                height=38,
+                corner_radius=theme.RADIUS_CONTROL,
+                border_width=1,
+                border_color=theme.BORDER_SUBTLE,
+                fg_color=theme.BG_INPUT,
+                hover_color=theme.BG_CONTROL_HOVER,
+                command=self._set_nightraven_brand_logo,
+            )
+            self.quick_brand_logo_btn.pack(side="left", padx=3)
+            init_paths = (
+                {self.brand_cfg["custom_logo_path"]}
+                if self.brand_cfg.get("has_custom_logo")
+                else {nr_light, nr_dark}
+            )
+            self.brand_logo_entries.append((self.quick_brand_logo_btn, init_paths))
 
         brand_list = ["whatsapp", "instagram", "facebook", "wifi", "mail", "phone", "link"]
         for b_name in brand_list:
@@ -1566,21 +1658,21 @@ class QRStudioApp(customtkinter.CTk):
             font=self.fonts.font("body_bold"),
             height=theme.CTA_HEIGHT,
             corner_radius=theme.RADIUS_CONTROL,
-            fg_color=theme.AZURE,
-            hover_color=theme.AZURE_HOVER,
+            fg_color=self._accent_color(),
+            hover_color=self._accent_hover(),
             text_color=theme.TEXT_ON_ACCENT,
             command=self._save_qr_action,
         )
         self.save_btn.grid(row=0, column=1, padx=(6, 0), sticky="ew")
 
-        # Pie editorial normativo (Manual §01)
-        footer_lbl = customtkinter.CTkLabel(
+        # Pie editorial normativo (Manual §01 o firma personalizada)
+        self.footer_lbl = customtkinter.CTkLabel(
             self.preview_panel,
-            text="Erick David Mejía Pérez · NightRaven",
+            text=self.brand_cfg["footer_signature"],
             font=self.fonts.font("caption"),
             text_color=theme.TEXT_MUTED,
         )
-        footer_lbl.pack(pady=(2, 12))
+        self.footer_lbl.pack(pady=(2, 12))
 
     # -----------------------------------------------------------------
     # FORMULARIOS DINÁMICOS DE PAYLOAD
@@ -1594,8 +1686,8 @@ class QRStudioApp(customtkinter.CTk):
             btn = self.payload_btn_dict[pt]
             if pt == payload_type:
                 btn.configure(
-                    fg_color=theme.AZURE,
-                    hover_color=theme.AZURE_HOVER,
+                    fg_color=self._accent_color(),
+                    hover_color=self._accent_hover(),
                     text_color=theme.TEXT_ON_ACCENT,
                     image=self.icons.get(icon_name, "accent", 15),
                 )
@@ -1943,84 +2035,136 @@ class QRStudioApp(customtkinter.CTk):
     def _get_bulk_lines(self) -> list[str]:
         return [payload for _lbl, payload in self._get_bulk_entries()]
 
-    def _get_current_payload_state(self) -> tuple[str, str]:
-        """Retorna (payload_str, validation_error)."""
+    def _evaluate_payload_and_validation(self) -> tuple[str, str, set[str]]:
+        """Retorna (payload_str, validation_error, invalid_field_keys)."""
         pt = self.current_payload_type
         if pt == "URL":
-            return payloads.format_url(self._get_form_value("url")), ""
+            raw_url = self._get_form_value("url")
+            ok, err = payloads.validate_url(raw_url)
+            if not ok:
+                return "", err, {"url"}
+            return payloads.format_url(raw_url), "", set()
         if pt == "WhatsApp":
-            return payloads.format_whatsapp(self._get_form_value("phone"), self._get_form_value("message")), ""
+            phone = self._get_form_value("phone")
+            ok, err = payloads.validate_phone(phone)
+            if not ok:
+                return "", err, {"phone"}
+            return payloads.format_whatsapp(phone, self._get_form_value("message")), "", set()
         if pt == "Wi-Fi":
+            ssid = self._get_form_value("ssid")
+            pw = self._get_form_value("password")
             sec_label = self.form_sec.get() if self.form_sec else "WPA / WPA2"
             sec_code = theme.WIFI_SECURITY_MAP.get(sec_label, "WPA")
+            ok, err = payloads.validate_wifi(ssid, pw, sec_code)
+            if not ok:
+                return "", err, {"password"}
             return (
-                payloads.format_wifi(
-                    self._get_form_value("ssid"),
-                    self._get_form_value("password"),
-                    sec_code,
-                    hidden=self.wifi_hidden_var.get(),
-                ),
+                payloads.format_wifi(ssid, pw, sec_code, hidden=self.wifi_hidden_var.get()),
                 "",
+                set(),
             )
         if pt == "vCard":
+            phone = self._get_form_value("phone")
+            email = self._get_form_value("email")
+            url = self._get_form_value("url")
+            ok, err, bad_key = payloads.validate_vcard(phone, email, url)
+            if not ok:
+                return "", err, {bad_key} if bad_key else set()
             return (
                 payloads.format_vcard(
                     self._get_form_value("first_name"),
                     self._get_form_value("last_name"),
                     self._get_form_value("org"),
-                    self._get_form_value("phone"),
-                    self._get_form_value("email"),
-                    self._get_form_value("url"),
+                    phone,
+                    email,
+                    url,
                 ),
                 "",
+                set(),
             )
         if pt == "Email":
+            to = self._get_form_value("to")
+            ok, err = payloads.validate_email(to)
+            if not ok:
+                return "", err, {"to"}
             return (
-                payloads.format_email(
-                    self._get_form_value("to"),
-                    self._get_form_value("subject"),
-                    self._get_form_value("body"),
-                ),
+                payloads.format_email(to, self._get_form_value("subject"), self._get_form_value("body")),
                 "",
+                set(),
             )
         if pt == "SMS":
-            return payloads.format_sms(self._get_form_value("phone"), self._get_form_value("message")), ""
+            phone = self._get_form_value("phone")
+            ok, err = payloads.validate_phone(phone)
+            if not ok:
+                return "", err, {"phone"}
+            return payloads.format_sms(phone, self._get_form_value("message")), "", set()
         if pt == "Phone":
-            return payloads.format_phone(self._get_form_value("phone")), ""
+            phone = self._get_form_value("phone")
+            ok, err = payloads.validate_phone(phone)
+            if not ok:
+                return "", err, {"phone"}
+            return payloads.format_phone(phone), "", set()
         if pt == "Geo":
             lat = self._get_form_value("lat")
             lng = self._get_form_value("lng")
             if not lat and not lng:
-                return "", ""
+                return "", "", set()
             ok, err = payloads.validate_geo(lat, lng)
             if not ok:
-                return "", err
-            return payloads.format_geo(lat, lng), ""
+                return "", err, {"lat", "lng"}
+            return payloads.format_geo(lat, lng), "", set()
         if pt == "Text":
-            return payloads.format_text(self._get_form_value("text")), ""
+            return payloads.format_text(self._get_form_value("text")), "", set()
         if pt == "Calendar":
+            start_s = self._get_form_value("start")
+            end_s = self._get_form_value("end")
+            ok, err = payloads.validate_vcalendar_dates(start_s, end_s)
+            if not ok:
+                return "", err, {"start", "end"}
             return (
                 payloads.format_vcalendar(
                     self._get_form_value("title"),
                     self._get_form_value("location"),
-                    self._get_form_value("start"),
-                    self._get_form_value("end"),
+                    start_s,
+                    end_s,
                 ),
                 "",
+                set(),
             )
         if pt == "Bitcoin":
+            addr = self._get_form_value("address")
+            amt = self._get_form_value("amount")
+            ok, err = payloads.validate_bitcoin(addr, amt)
+            if not ok:
+                bad_field = "amount" if "monto" in err.lower() else "address"
+                return "", err, {bad_field}
             return (
-                payloads.format_bitcoin(
-                    self._get_form_value("address"),
-                    self._get_form_value("amount"),
-                    self._get_form_value("label"),
-                ),
+                payloads.format_bitcoin(addr, amt, self._get_form_value("label")),
                 "",
+                set(),
             )
         if pt == "Bulk":
             lines = self._get_bulk_lines()
-            return (lines[0] if lines else ""), ""
-        return "", ""
+            return (lines[0] if lines else ""), "", set()
+        return "", "", set()
+
+    def _get_current_payload_state(self) -> tuple[str, str]:
+        """Retorna (payload_str, validation_error)."""
+        payload_str, err, _fields = self._evaluate_payload_and_validation()
+        return payload_str, err
+
+    def _apply_form_validation_feedback(self, err_msg: str, invalid_fields: set[str]):
+        self._last_invalid_fields = set(invalid_fields)
+        for key, widget in self.form_entries.items():
+            try:
+                widget.configure(border_color=theme.CRIMSON if key in invalid_fields else theme.BORDER_STRONG)
+            except Exception:
+                pass
+        if err_msg:
+            self.form_validation_lbl.configure(text=err_msg)
+            self.form_validation_banner.pack(fill="x", padx=12, pady=(0, 12), after=self.payload_form_frame)
+        else:
+            self.form_validation_banner.pack_forget()
 
     def _build_render_kwargs(self, target_resolution: int | None) -> dict:
         ec_code = theme.ERROR_CORRECTION_LABEL_TO_CODE.get(self.error_correction_label.get(), "H")
@@ -2068,7 +2212,8 @@ class QRStudioApp(customtkinter.CTk):
 
     def _render_qr_preview(self):
         self._render_after_id = None
-        data_str, validation_err = self._get_current_payload_state()
+        data_str, validation_err, invalid_fields = self._evaluate_payload_and_validation()
+        self._apply_form_validation_feedback(validation_err, invalid_fields)
 
         if not validation_err and data_str:
             try:
@@ -2214,19 +2359,31 @@ class QRStudioApp(customtkinter.CTk):
         selected = self.error_correction_label.get()
         for opt, btn in self.ec_btns.items():
             if opt == selected:
-                btn.configure(fg_color=theme.AZURE, hover_color=theme.AZURE_HOVER, text_color=theme.TEXT_ON_ACCENT)
+                btn.configure(
+                    fg_color=self._accent_color(),
+                    hover_color=self._accent_hover(),
+                    text_color=theme.TEXT_ON_ACCENT,
+                )
             else:
                 btn.configure(fg_color="transparent", hover_color=theme.BG_CONTROL_HOVER, text_color=theme.TEXT_PRIMARY)
 
     def _refresh_preset_highlight(self):
         for name, btn in self.preset_btns.items():
             if name == self.active_preset_name:
-                btn.configure(fg_color=theme.AZURE, hover_color=theme.AZURE_HOVER, text_color=theme.TEXT_ON_ACCENT)
+                btn.configure(
+                    fg_color=self._accent_color(),
+                    hover_color=self._accent_hover(),
+                    text_color=theme.TEXT_ON_ACCENT,
+                )
             else:
                 btn.configure(fg_color=theme.BG_CONTROL, hover_color=theme.BG_CONTROL_HOVER, text_color=theme.TEXT_PRIMARY)
         for name, btn in self.custom_preset_btns.items():
             if name == self.active_preset_name:
-                btn.configure(fg_color=theme.AZURE, hover_color=theme.AZURE_HOVER, text_color=theme.TEXT_ON_ACCENT)
+                btn.configure(
+                    fg_color=self._accent_color(),
+                    hover_color=self._accent_hover(),
+                    text_color=theme.TEXT_ON_ACCENT,
+                )
             else:
                 btn.configure(fg_color=theme.BG_CONTROL, hover_color=theme.BG_CONTROL_HOVER, text_color=theme.TEXT_PRIMARY)
 
@@ -2296,7 +2453,7 @@ class QRStudioApp(customtkinter.CTk):
 
         for b_btn, paths in self.brand_logo_entries:
             if self.logo_path in paths:
-                b_btn.configure(border_color=theme.AZURE, border_width=2)
+                b_btn.configure(border_color=self._accent_color(), border_width=2)
             else:
                 b_btn.configure(border_color=theme.BORDER_SUBTLE, border_width=1)
 
@@ -2553,7 +2710,9 @@ class QRStudioApp(customtkinter.CTk):
         lp = design.get("logo_path")
         if self._nightraven_logo_active:
             self._sync_nightraven_logo_variant()
-            self.logo_status_lbl.configure(text="Icono: NightRaven", text_color=theme.TEXT_PRIMARY)
+            self.logo_status_lbl.configure(
+                text=f"Icono: {self.brand_cfg['brand_name']}", text_color=theme.TEXT_PRIMARY
+            )
         elif isinstance(lp, str) and os.path.exists(lp):
             self.logo_path = lp
             short = os.path.basename(lp)
@@ -2614,6 +2773,10 @@ class QRStudioApp(customtkinter.CTk):
 
     def _restore_saved_settings(self):
         settings = self.storage.load_settings()
+        saved_ov = settings.get("brand_override")
+        if isinstance(saved_ov, dict):
+            self.brand_override = copy.deepcopy(saved_ov)
+            self._apply_brand_identity(rerender=False)
         saved_mode = settings.get("appearance_mode", "Dark")
         if saved_mode in ("Light", "Dark"):
             self._set_appearance_mode(saved_mode, notify=False, persist=False)
@@ -2627,7 +2790,10 @@ class QRStudioApp(customtkinter.CTk):
         valid_types = {pt for _disp, pt, _ico in PAYLOAD_CATALOG}
         if saved_pt in valid_types and saved_pt != self.current_payload_type:
             self._switch_payload_tab(saved_pt)
-        self._apply_design_snapshot(settings.get("design", {}))
+        saved_design = settings.get("design", {})
+        if not saved_design:
+            self.bottom_caption_text.set(self.brand_cfg["default_caption"])
+        self._apply_design_snapshot(saved_design)
 
     def _save_current_settings(self):
         try:
@@ -2638,6 +2804,7 @@ class QRStudioApp(customtkinter.CTk):
                     "export_format": self.export_format.get(),
                     "target_resolution": self.target_resolution.get(),
                     "design": self._collect_design_snapshot(),
+                    "brand_override": self.brand_override,
                 }
             )
         except OSError:
@@ -2754,6 +2921,434 @@ class QRStudioApp(customtkinter.CTk):
         except OSError:
             pass
 
+    def _apply_brand_identity(self, rerender: bool = True):
+        """Aplica la identidad efectiva (brand.json + override local) en toda la UI en vivo."""
+        self.brand_cfg = brand.resolve_effective_brand(self.base_brand, self.brand_override)
+        self.title(self.brand_cfg["window_title"])
+        self.topbar_title_lbl.configure(text=self.brand_cfg["window_title"])
+        self.topbar_sub_lbl.configure(text=self.brand_cfg["topbar_tagline"])
+        self.footer_lbl.configure(text=self.brand_cfg["footer_signature"])
+        self.apply_brand_palette_btn.configure(text=f"Aplicar paleta {self.brand_cfg['brand_name']}")
+        self.save_btn.configure(fg_color=self._accent_color(), hover_color=self._accent_hover())
+
+        mark_ctk = self._load_brand_mark_ctk(size=(36, 36))
+        self.topbar_mark_lbl.configure(image=mark_ctk)
+
+        if self.quick_brand_logo_btn is not None:
+            quick_ctk = self._load_brand_mark_ctk(size=(22, 22))
+            self.quick_brand_logo_btn.configure(image=quick_ctk)
+            nr_dark = get_asset_path(
+                self.brand_cfg.get("logo_dark_path", "media/brand/renders/nightraven-mark-dark.png")
+            )
+            nr_light = get_asset_path(
+                self.brand_cfg.get("logo_light_path", "media/brand/renders/nightraven-mark-light.png")
+            )
+            quick_paths = (
+                {self.brand_cfg["custom_logo_path"]}
+                if self.brand_cfg.get("has_custom_logo")
+                else {nr_light, nr_dark}
+            )
+            if self.brand_logo_entries and self.brand_logo_entries[0][0] is self.quick_brand_logo_btn:
+                self.brand_logo_entries[0] = (self.quick_brand_logo_btn, quick_paths)
+
+        for _disp, pt, icon_name in PAYLOAD_CATALOG:
+            btn = self.payload_btn_dict[pt]
+            if pt == self.current_payload_type:
+                btn.configure(
+                    fg_color=self._accent_color(),
+                    hover_color=self._accent_hover(),
+                    text_color=theme.TEXT_ON_ACCENT,
+                    image=self.icons.get(icon_name, "accent", 15),
+                )
+        for name, btn in self.studio_tab_btns.items():
+            if name == self.active_studio_tab:
+                btn.configure(
+                    fg_color=self._accent_color(),
+                    hover_color=self._accent_hover(),
+                    text_color=theme.TEXT_ON_ACCENT,
+                )
+
+        if self._nightraven_logo_active:
+            self._sync_nightraven_logo_variant()
+            self.logo_status_lbl.configure(
+                text=f"Icono: {self.brand_cfg['brand_name']}", text_color=theme.TEXT_PRIMARY
+            )
+
+        self._refresh_ec_buttons()
+        self._refresh_preset_highlight()
+        self._refresh_contextual_states()
+        if rerender:
+            self._render_qr_preview()
+
+    def _apply_active_brand_palette(self):
+        if not self.brand_cfg.get("is_custom"):
+            self._apply_preset_theme("NightRaven")
+            return
+        self.active_preset_name = None
+        self.module_color = theme.OBSIDIAN
+        self.back_color = theme.PAPER
+        self.finder_frame_color = self._accent_color()
+        self.finder_center_color = self.brand_cfg.get("secondary_color", theme.CRIMSON)
+        self.gradient_type_label.set("Sólido")
+        self._sync_nightraven_logo_variant()
+        self.module_shape_label.set("Redondeado fluido")
+        self.finder_frame_label.set("Cuadrado suave")
+        self.finder_center_label.set("Cuadrado suave")
+        self._refresh_preset_highlight()
+        self._refresh_color_buttons()
+        self._refresh_contextual_states()
+        self._render_qr_preview()
+        self._save_current_settings()
+        self._show_toast(f"Paleta {self.brand_cfg['brand_name']} aplicada.", level="info")
+
+    def _open_brand_window(self):
+        if self.brand_window is not None and self.brand_window.winfo_exists():
+            self.brand_window.lift()
+            self.brand_window.focus()
+            return
+
+        win = customtkinter.CTkToplevel(self)
+        win.title(f"Personalizar marca · {self.brand_cfg['window_title']}")
+        win.geometry("540x610")
+        win.minsize(480, 540)
+        win.configure(fg_color=theme.BG_APP)
+        self.brand_window = win
+
+        self._brand_draft_accent = self.brand_cfg["accent_color"]
+        self._brand_draft_secondary = self.brand_cfg["secondary_color"]
+        self._brand_draft_logo_src = (
+            self.brand_cfg["custom_logo_path"] if self.brand_cfg.get("has_custom_logo") else None
+        )
+        self._brand_preview_ctk = None
+
+        hdr = customtkinter.CTkFrame(win, fg_color="transparent")
+        hdr.pack(fill="x", padx=16, pady=(14, 6))
+        customtkinter.CTkLabel(
+            hdr,
+            text="Personalizar marca",
+            font=self.fonts.font("subtitle"),
+            text_color=theme.TEXT_PRIMARY,
+        ).pack(anchor="w")
+        customtkinter.CTkLabel(
+            hdr,
+            text="Adapta título, pie, logotipo y color de acento sin alterar los activos base de NightRaven.",
+            font=self.fonts.font("caption"),
+            text_color=theme.TEXT_SECONDARY,
+            wraplength=490,
+            justify="left",
+        ).pack(anchor="w", pady=(2, 0))
+
+        body = customtkinter.CTkScrollableFrame(
+            win,
+            fg_color=theme.BG_PANEL,
+            corner_radius=theme.RADIUS_PANEL,
+            border_width=1,
+            border_color=theme.BORDER_SUBTLE,
+        )
+        body.pack(fill="both", expand=True, padx=16, pady=(4, 10))
+
+        self._brand_vars = {
+            "brand_name": tk.StringVar(value=self.brand_cfg["brand_name"]),
+            "app_subtitle": tk.StringVar(value=self.brand_cfg["app_subtitle"]),
+            "topbar_tagline": tk.StringVar(value=self.brand_cfg["topbar_tagline"]),
+            "footer_signature": tk.StringVar(value=self.brand_cfg["footer_signature"]),
+        }
+
+        text_specs = [
+            ("Nombre de marca", "brand_name", "Ej. Mi Estudio"),
+            ("Subtítulo de aplicación", "app_subtitle", "Ej. QR Studio"),
+            ("Descripción en barra superior", "topbar_tagline", "Ej. Generador de códigos QR"),
+            ("Firma editorial al pie", "footer_signature", "Ej. Tu Nombre · Tu Marca"),
+        ]
+        for label_txt, key, ph in text_specs:
+            customtkinter.CTkLabel(
+                body, text=label_txt, font=self.fonts.font("label"), text_color=theme.TEXT_SECONDARY
+            ).pack(anchor="w", padx=12, pady=(8, 3))
+            customtkinter.CTkEntry(
+                body,
+                textvariable=self._brand_vars[key],
+                placeholder_text=ph,
+                height=theme.CONTROL_HEIGHT,
+                corner_radius=theme.RADIUS_CONTROL,
+                font=self.fonts.font("body"),
+                fg_color=theme.BG_INPUT,
+                border_color=theme.BORDER_STRONG,
+                text_color=theme.TEXT_PRIMARY,
+            ).pack(fill="x", padx=12)
+
+        # Logotipo personalizado
+        customtkinter.CTkLabel(
+            body, text="Logotipo propio (barra y acceso rápido)", font=self.fonts.font("label"), text_color=theme.TEXT_SECONDARY
+        ).pack(anchor="w", padx=12, pady=(12, 4))
+
+        logo_row = customtkinter.CTkFrame(
+            body,
+            fg_color=theme.BG_CARD,
+            corner_radius=theme.RADIUS_CARD,
+            border_width=1,
+            border_color=theme.BORDER_SUBTLE,
+        )
+        logo_row.pack(fill="x", padx=12, pady=(0, 8))
+
+        self.brand_logo_thumb_lbl = customtkinter.CTkLabel(logo_row, text="", width=40, height=40)
+        self.brand_logo_thumb_lbl.pack(side="left", padx=(10, 8), pady=8)
+
+        self.brand_logo_name_lbl = customtkinter.CTkLabel(
+            logo_row, text="", font=self.fonts.font("caption"), text_color=theme.TEXT_PRIMARY
+        )
+        self.brand_logo_name_lbl.pack(side="left", fill="x", expand=True)
+
+        customtkinter.CTkButton(
+            logo_row,
+            text="Subir logo",
+            font=self.fonts.font("label"),
+            width=92,
+            height=30,
+            corner_radius=theme.RADIUS_CONTROL,
+            fg_color=theme.BG_CONTROL,
+            hover_color=theme.BG_CONTROL_HOVER,
+            text_color=theme.TEXT_PRIMARY,
+            command=self._choose_custom_brand_logo,
+        ).pack(side="left", padx=(4, 4), pady=8)
+
+        self.brand_clear_logo_btn = customtkinter.CTkButton(
+            logo_row,
+            text="Quitar",
+            font=self.fonts.font("label"),
+            width=72,
+            height=30,
+            corner_radius=theme.RADIUS_CONTROL,
+            fg_color=theme.CRIMSON,
+            hover_color=theme.CRIMSON_HOVER,
+            text_color=theme.TEXT_ON_ACCENT,
+            command=self._clear_draft_brand_logo,
+        )
+        self.brand_clear_logo_btn.pack(side="left", padx=(0, 10), pady=8)
+        self._refresh_brand_logo_preview()
+
+        # Colores de acento y secundario
+        color_row = customtkinter.CTkFrame(body, fg_color="transparent")
+        color_row.pack(fill="x", padx=12, pady=(6, 4))
+        color_row.grid_columnconfigure((0, 1), weight=1)
+
+        customtkinter.CTkLabel(
+            color_row, text="Color de acento", font=self.fonts.font("label"), text_color=theme.TEXT_SECONDARY
+        ).grid(row=0, column=0, sticky="w", padx=(0, 6), pady=(0, 4))
+        customtkinter.CTkLabel(
+            color_row, text="Color secundario", font=self.fonts.font("label"), text_color=theme.TEXT_SECONDARY
+        ).grid(row=0, column=1, sticky="w", padx=(6, 0), pady=(0, 4))
+
+        self.brand_accent_btn = customtkinter.CTkButton(
+            color_row,
+            text=self._brand_draft_accent.upper(),
+            font=self.fonts.font("mono_bold"),
+            height=38,
+            corner_radius=theme.RADIUS_CONTROL,
+            border_width=1,
+            border_color=theme.BORDER_STRONG,
+            fg_color=self._brand_draft_accent,
+            hover_color=self._brand_draft_accent,
+            text_color=theme.readable_text_on(self._brand_draft_accent),
+            command=lambda: self._pick_brand_color("accent"),
+        )
+        self.brand_accent_btn.grid(row=1, column=0, sticky="ew", padx=(0, 6))
+
+        self.brand_secondary_btn = customtkinter.CTkButton(
+            color_row,
+            text=self._brand_draft_secondary.upper(),
+            font=self.fonts.font("mono_bold"),
+            height=38,
+            corner_radius=theme.RADIUS_CONTROL,
+            border_width=1,
+            border_color=theme.BORDER_STRONG,
+            fg_color=self._brand_draft_secondary,
+            hover_color=self._brand_draft_secondary,
+            text_color=theme.readable_text_on(self._brand_draft_secondary),
+            command=lambda: self._pick_brand_color("secondary"),
+        )
+        self.brand_secondary_btn.grid(row=1, column=1, sticky="ew", padx=(6, 0))
+
+        self.brand_wcag_lbl = customtkinter.CTkLabel(
+            body,
+            text="",
+            font=self.fonts.font("caption"),
+            text_color=theme.TEXT_SECONDARY,
+        )
+        self.brand_wcag_lbl.pack(anchor="w", padx=12, pady=(4, 10))
+        self._update_brand_wcag_label()
+
+        # Acciones del modal
+        foot = customtkinter.CTkFrame(win, fg_color="transparent")
+        foot.pack(fill="x", padx=16, pady=(0, 14))
+
+        customtkinter.CTkButton(
+            foot,
+            text="Restablecer a NightRaven",
+            image=self.icons.get("reset", "surface", 14),
+            compound="left",
+            font=self.fonts.font("label"),
+            height=36,
+            corner_radius=theme.RADIUS_CONTROL,
+            fg_color=theme.BG_CONTROL,
+            hover_color=theme.BG_CONTROL_HOVER,
+            text_color=theme.TEXT_PRIMARY,
+            command=self._reset_brand_override,
+        ).pack(side="left")
+
+        customtkinter.CTkButton(
+            foot,
+            text="Guardar marca",
+            image=self.icons.get("check", "accent", 14),
+            compound="left",
+            font=self.fonts.font("body_bold"),
+            height=36,
+            corner_radius=theme.RADIUS_CONTROL,
+            fg_color=self._accent_color(),
+            hover_color=self._accent_hover(),
+            text_color=theme.TEXT_ON_ACCENT,
+            command=self._save_brand_override,
+        ).pack(side="right")
+
+    def _refresh_brand_logo_preview(self):
+        if not hasattr(self, "brand_logo_thumb_lbl") or not self.brand_logo_thumb_lbl.winfo_exists():
+            return
+        src = self._brand_draft_logo_src
+        has_custom = bool(src and os.path.isfile(src))
+        if has_custom:
+            try:
+                im = Image.open(src).convert("RGBA")
+                self._brand_preview_ctk = customtkinter.CTkImage(light_image=im, dark_image=im, size=(34, 34))
+                self.brand_logo_thumb_lbl.configure(image=self._brand_preview_ctk)
+                short = os.path.basename(src)
+                if len(short) > 22:
+                    short = short[:19] + "..."
+                self.brand_logo_name_lbl.configure(text=short, text_color=theme.TEXT_PRIMARY)
+            except Exception:
+                has_custom = False
+        if not has_custom:
+            fallback = self._load_brand_mark_ctk(size=(34, 34))
+            self.brand_logo_thumb_lbl.configure(image=fallback)
+            self.brand_logo_name_lbl.configure(
+                text=f"Usando logotipo base ({self.base_brand['brand_name']})",
+                text_color=theme.TEXT_MUTED,
+            )
+        self.brand_clear_logo_btn.configure(
+            state="normal" if has_custom else "disabled",
+            fg_color=theme.CRIMSON if has_custom else theme.BG_CONTROL,
+            text_color=theme.TEXT_ON_ACCENT if has_custom else theme.TEXT_DISABLED,
+        )
+
+    def _choose_custom_brand_logo(self):
+        path = filedialog.askopenfilename(
+            title="Selecciona el logotipo de tu marca",
+            filetypes=[("Imágenes compatibles", "*.png *.jpg *.jpeg *.webp")],
+        )
+        if not path:
+            return
+        try:
+            with Image.open(path) as im:
+                im.verify()
+        except Exception:
+            self._show_toast("El logotipo seleccionado no es válido.", level="error")
+            return
+        self._brand_draft_logo_src = path
+        self._refresh_brand_logo_preview()
+
+    def _clear_draft_brand_logo(self):
+        self._brand_draft_logo_src = None
+        self._refresh_brand_logo_preview()
+
+    def _pick_brand_color(self, target: str):
+        cur = self._brand_draft_accent if target == "accent" else self._brand_draft_secondary
+        picked = colorchooser.askcolor(color=cur, title="Selecciona un color de marca")
+        if picked and picked[1]:
+            hex_c = picked[1].upper()
+            if target == "accent":
+                self._brand_draft_accent = hex_c
+                self.brand_accent_btn.configure(
+                    text=hex_c,
+                    fg_color=hex_c,
+                    hover_color=hex_c,
+                    text_color=theme.readable_text_on(hex_c),
+                )
+                self._update_brand_wcag_label()
+            else:
+                self._brand_draft_secondary = hex_c
+                self.brand_secondary_btn.configure(
+                    text=hex_c,
+                    fg_color=hex_c,
+                    hover_color=hex_c,
+                    text_color=theme.readable_text_on(hex_c),
+                )
+
+    def _update_brand_wcag_label(self):
+        if not hasattr(self, "brand_wcag_lbl") or not self.brand_wcag_lbl.winfo_exists():
+            return
+        ratio = theme.contrast_ratio_hex(self._brand_draft_accent, theme.PAPER)
+        ok, _err = brand.validate_brand_accent(self._brand_draft_accent)
+        if ok:
+            self.brand_wcag_lbl.configure(
+                text=f"Contraste sobre texto blanco: {ratio:.1f}:1 · WCAG AA válido",
+                text_color=theme.STATUS_OK_TEXT,
+            )
+        else:
+            self.brand_wcag_lbl.configure(
+                text=f"Contraste insuficiente: {ratio:.1f}:1 (mínimo requerido: 4.5:1)",
+                text_color=(theme.CRIMSON, "#FCA5A5"),
+            )
+
+    def _save_brand_override(self):
+        ok, err = brand.validate_brand_accent(self._brand_draft_accent)
+        if not ok:
+            self._show_toast(err, level="error")
+            return
+
+        src_logo = self._brand_draft_logo_src
+        persisted_logo = None
+        existing_custom_path = os.path.join(self.storage.base_dir, "custom_brand_logo.png")
+        if src_logo and os.path.isfile(src_logo):
+            if os.path.abspath(src_logo) == os.path.abspath(existing_custom_path):
+                persisted_logo = existing_custom_path
+            else:
+                try:
+                    persisted_logo = self.storage.save_custom_brand_logo(src_logo)
+                except Exception:
+                    self._show_toast("No se pudo guardar el logotipo personalizado.", level="error")
+                    return
+        else:
+            self.storage.clear_custom_brand_logo()
+
+        ov = {
+            "brand_name": self._brand_vars["brand_name"].get().strip() or self.base_brand["brand_name"],
+            "app_subtitle": self._brand_vars["app_subtitle"].get().strip() or self.base_brand["app_subtitle"],
+            "topbar_tagline": self._brand_vars["topbar_tagline"].get().strip() or self.base_brand["topbar_tagline"],
+            "footer_signature": (
+                self._brand_vars["footer_signature"].get().strip() or self.base_brand["footer_signature"]
+            ),
+            "accent_color": self._brand_draft_accent.upper(),
+            "secondary_color": self._brand_draft_secondary.upper(),
+        }
+        if persisted_logo:
+            ov["custom_logo_path"] = persisted_logo
+
+        self.brand_override = ov
+        self._apply_brand_identity(rerender=True)
+        self._save_current_settings()
+        if self.brand_window is not None and self.brand_window.winfo_exists():
+            self.brand_window.destroy()
+            self.brand_window = None
+        self._show_toast(f"Marca '{self.brand_cfg['brand_name']}' aplicada.", level="ok")
+
+    def _reset_brand_override(self):
+        self.brand_override = {}
+        self.storage.clear_custom_brand_logo()
+        self._apply_brand_identity(rerender=True)
+        self._save_current_settings()
+        if self.brand_window is not None and self.brand_window.winfo_exists():
+            self.brand_window.destroy()
+            self.brand_window = None
+        self._show_toast("Identidad restablecida a NightRaven.", level="info")
+
     def _open_history_window(self):
         if self.history_window is not None and self.history_window.winfo_exists():
             self.history_window.lift()
@@ -2762,7 +3357,7 @@ class QRStudioApp(customtkinter.CTk):
             return
 
         win = customtkinter.CTkToplevel(self)
-        win.title("Historial reciente · NightRaven QR Studio")
+        win.title(f"Historial reciente · {self.brand_cfg['window_title']}")
         win.geometry("560x520")
         win.minsize(460, 380)
         win.configure(fg_color=theme.BG_APP)
@@ -2903,8 +3498,8 @@ class QRStudioApp(customtkinter.CTk):
                 width=74,
                 height=30,
                 corner_radius=theme.RADIUS_CONTROL,
-                fg_color=theme.AZURE,
-                hover_color=theme.AZURE_HOVER,
+                fg_color=self._accent_color(),
+                hover_color=self._accent_hover(),
                 text_color=theme.TEXT_ON_ACCENT,
                 command=lambda item=entry: self._load_history_item(item),
             ).pack(side="left", padx=(0, 4))
@@ -2960,8 +3555,8 @@ class QRStudioApp(customtkinter.CTk):
         self.top_heading_size.set(24)
         self.head_size_lbl.configure(text="24 pt")
         self.use_bottom_caption.set(False)
-        self.bottom_caption_text.set("NightRaven · QR Studio")
-        self.bottom_caption_color = theme.AZURE
+        self.bottom_caption_text.set(self.brand_cfg["default_caption"])
+        self.bottom_caption_color = self._accent_color()
         self.bottom_caption_size.set(20)
         self.cap_size_lbl.configure(text="20 pt")
         self.qr_font_label.set("Inter / Sans-Serif")
@@ -2997,6 +3592,42 @@ class QRStudioApp(customtkinter.CTk):
         self._refresh_contextual_states()
         self._render_qr_preview()
 
+    def _grab_clipboard_logo_image(self) -> Image.Image | None:
+        if ImageGrab is None:
+            return None
+        try:
+            clip = ImageGrab.grabclipboard()
+        except Exception:
+            return None
+        if isinstance(clip, Image.Image):
+            return clip.convert("RGBA")
+        if isinstance(clip, list):
+            for candidate in clip:
+                if isinstance(candidate, str) and os.path.isfile(candidate):
+                    try:
+                        with Image.open(candidate) as im:
+                            return im.convert("RGBA")
+                    except Exception:
+                        continue
+        return None
+
+    def _paste_logo_from_clipboard(self):
+        img = self._grab_clipboard_logo_image()
+        if img is None:
+            self._show_toast("No se encontró una imagen en el portapapeles.", level="warn")
+            return
+        os.makedirs(self.storage.base_dir, exist_ok=True)
+        target_path = os.path.join(self.storage.base_dir, "clipboard_logo.png")
+        tmp_path = f"{target_path}.tmp"
+        img.save(tmp_path, format="PNG")
+        os.replace(tmp_path, target_path)
+        self._nightraven_logo_active = False
+        self.logo_path = target_path
+        self.logo_status_lbl.configure(text="Logo del portapapeles", text_color=theme.TEXT_PRIMARY)
+        self._refresh_contextual_states()
+        self._render_qr_preview()
+        self._show_toast("Logo pegado desde el portapapeles.", level="ok")
+
     def _set_brand_logo(self, path: str, brand_key: str):
         self._nightraven_logo_active = False
         self.logo_path = path
@@ -3008,18 +3639,23 @@ class QRStudioApp(customtkinter.CTk):
     def _sync_nightraven_logo_variant(self):
         if not self._nightraven_logo_active:
             return
+        if self.brand_cfg.get("has_custom_logo") and self.brand_cfg.get("custom_logo_path"):
+            self.logo_path = self.brand_cfg["custom_logo_path"]
+            return
         is_light_qr_bg = theme.readable_text_on(self.back_color) == theme.OBSIDIAN
         rel = (
-            "media/brand/renders/nightraven-mark-light.png"
+            self.brand_cfg.get("logo_light_path", "media/brand/renders/nightraven-mark-light.png")
             if is_light_qr_bg
-            else "media/brand/renders/nightraven-mark-dark.png"
+            else self.brand_cfg.get("logo_dark_path", "media/brand/renders/nightraven-mark-dark.png")
         )
         self.logo_path = get_asset_path(rel)
 
     def _set_nightraven_brand_logo(self):
         self._nightraven_logo_active = True
         self._sync_nightraven_logo_variant()
-        self.logo_status_lbl.configure(text="Icono: NightRaven", text_color=theme.TEXT_PRIMARY)
+        self.logo_status_lbl.configure(
+            text=f"Icono: {self.brand_cfg['brand_name']}", text_color=theme.TEXT_PRIMARY
+        )
         self._refresh_contextual_states()
         self._render_qr_preview()
 

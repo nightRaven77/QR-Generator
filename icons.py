@@ -179,6 +179,10 @@ def _draw_icon(name: str, color_rgba: tuple[int, int, int, int], size: int) -> I
         line([(12, 7.5), (12, 12.2), (15.5, 14.5)])
     elif name == "bookmark":
         line([(6.5, 4), (17.5, 4), (17.5, 20), (12, 16), (6.5, 20), (6.5, 4)])
+    elif name == "brand":
+        # Etiqueta / insignia de identidad de marca
+        rect(4, 4.5, 20, 19.5, radius=3.0)
+        line([(12, 7.8), (13.3, 10.7), (16.2, 12.0), (13.3, 13.3), (12, 16.2), (10.7, 13.3), (7.8, 12.0), (10.7, 10.7), (12, 7.8)])
 
     return img.resize((size, size), Image.Resampling.LANCZOS)
 

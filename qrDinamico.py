@@ -4,9 +4,11 @@ import base64
 import html
 import math
 import os
+import re
 import subprocess
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
 from io import BytesIO
 
 import qrcode
@@ -286,6 +288,101 @@ def _create_gradient_image(size: int, start_rgb: tuple, end_rgb: tuple, gradient
     return grid.resize((size, size), Image.Resampling.BILINEAR)
 
 
+def _read_svg_viewbox(svg_path: str) -> tuple[float, float, float, float]:
+    """Lee el viewBox (vx, vy, vw, vh) de un archivo SVG o devuelve (0, 0, 180, 180)."""
+    try:
+        with open(svg_path, "r", encoding="utf-8") as fh:
+            root = ET.fromstring(fh.read())
+        vb = root.attrib.get("viewBox", "")
+        parts = [float(p) for p in re.split(r"[\s,]+", vb.strip()) if p]
+        if len(parts) == 4 and parts[2] > 0 and parts[3] > 0:
+            return parts[0], parts[1], parts[2], parts[3]
+    except Exception:
+        pass
+    return 0.0, 0.0, 180.0, 180.0
+
+
+def _resolve_vector_logo_svg(logo_path: str | None) -> str | None:
+    """Resuelve un SVG vectorial nativo para el mark NightRaven o logos SVG directos."""
+    if not logo_path or not os.path.exists(logo_path):
+        return None
+    if logo_path.lower().endswith(".svg"):
+        return logo_path
+    base = os.path.basename(logo_path)
+    if base in ("nightraven-mark-dark.png", "nightraven-mark-light.png"):
+        base_dir = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+        candidate = os.path.join(base_dir, "media", "brand", "originals", "nightraven-mark.svg")
+        if os.path.isfile(candidate):
+            return candidate
+    return None
+
+
+def _extract_inline_svg_logo(
+    svg_path: str,
+    x: float,
+    y: float,
+    width: float,
+    height: float,
+    id_prefix: str = "nr-logo-",
+) -> tuple[list[str], str] | None:
+    """Extrae nodos vectoriales e IDs prefijados desde svg_path para embeberlos sin rasterizar."""
+    try:
+        with open(svg_path, "r", encoding="utf-8") as fh:
+            root = ET.fromstring(fh.read())
+    except Exception:
+        return None
+
+    vx, vy, vw, vh = 0.0, 0.0, 180.0, 180.0
+    vb = root.attrib.get("viewBox", "")
+    parts = [float(p) for p in re.split(r"[\s,]+", vb.strip()) if p]
+    if len(parts) == 4 and parts[2] > 0 and parts[3] > 0:
+        vx, vy, vw, vh = parts
+
+    for elem in root.iter():
+        if isinstance(elem.tag, str) and "}" in elem.tag:
+            elem.tag = elem.tag.split("}", 1)[1]
+        cleaned_attrib = {}
+        for k, v in elem.attrib.items():
+            clean_k = k.split("}", 1)[1] if "}" in k else k
+            cleaned_attrib[clean_k] = v
+        elem.attrib = cleaned_attrib
+
+    old_ids = sorted(
+        {elem.attrib["id"] for elem in root.iter() if "id" in elem.attrib and elem.attrib["id"]},
+        key=len,
+        reverse=True,
+    )
+    for elem in root.iter():
+        if "id" in elem.attrib and elem.attrib["id"] in old_ids:
+            elem.attrib["id"] = f"{id_prefix}{elem.attrib['id']}"
+        for attr_k, attr_v in list(elem.attrib.items()):
+            new_v = attr_v
+            for oid in old_ids:
+                nid = f"{id_prefix}{oid}"
+                new_v = re.sub(rf"url\(#{re.escape(oid)}\)", f"url(#{nid})", new_v)
+                if attr_k == "href" and new_v == f"#{oid}":
+                    new_v = f"#{nid}"
+            elem.attrib[attr_k] = new_v
+
+    extra_defs: list[str] = []
+    body_nodes: list[str] = []
+    for child in list(root):
+        if child.tag == "defs":
+            for sub in list(child):
+                extra_defs.append(ET.tostring(sub, encoding="unicode"))
+        elif child.tag not in ("title", "desc", "metadata"):
+            body_nodes.append(ET.tostring(child, encoding="unicode"))
+
+    if not body_nodes:
+        return None
+
+    scale = min(width / vw, height / vh)
+    ox = x + (width - vw * scale) / 2.0 - vx * scale
+    oy = y + (height - vh * scale) / 2.0 - vy * scale
+    group_xml = f'<g transform="translate({ox:.2f}, {oy:.2f}) scale({scale:.6f})">{"".join(body_nodes)}</g>'
+    return extra_defs, group_xml
+
+
 def _compute_logo_layout(
     logo_path: str,
     qr_draw_size: int,
@@ -300,15 +397,19 @@ def _compute_logo_layout(
     if not logo_path or not os.path.exists(logo_path):
         return None, set(), None
 
-    try:
-        logo = Image.open(logo_path).convert("RGBA")
-    except Exception as exc:
-        print(f"Error cargando logo: {exc}")
-        return None, set(), None
-
-    lw, lh = logo.size
-    if lw <= 0 or lh <= 0:
-        return None, set(), None
+    if logo_path.lower().endswith(".svg"):
+        _vx, _vy, vw, vh = _read_svg_viewbox(logo_path)
+        logo = None
+        lw, lh = max(1, round(vw)), max(1, round(vh))
+    else:
+        try:
+            logo = Image.open(logo_path).convert("RGBA")
+        except Exception as exc:
+            print(f"Error cargando logo: {exc}")
+            return None, set(), None
+        lw, lh = logo.size
+        if lw <= 0 or lh <= 0:
+            return None, set(), None
 
     logo_target_size = max(16, round(qr_draw_size * logo_ratio))
     pad = max(2, round(box_size * 0.45)) if logo_background_pad else max(2, round(box_size * 0.25))
@@ -318,7 +419,7 @@ def _compute_logo_layout(
     scale = target_dim / float(max(lw, lh))
     new_w = max(1, round(lw * scale))
     new_h = max(1, round(lh * scale))
-    if (new_w, new_h) != (lw, lh):
+    if logo is not None and (new_w, new_h) != (lw, lh):
         logo = logo.resize((new_w, new_h), Image.Resampling.LANCZOS)
 
     pos_x = (qr_draw_size - new_w) // 2
@@ -371,7 +472,7 @@ def _compute_logo_layout(
                 if cx1 > kx0 and cx0 < kx1:
                     knockout_cells.add((r, c))
 
-    return (logo, pos_x, pos_y), knockout_cells, bg_box
+    return (logo, pos_x, pos_y, (new_w, new_h)), knockout_cells, bg_box
 
 
 def _build_qr_matrix(data: str, error_correction: str) -> list[list[bool]]:
@@ -703,18 +804,19 @@ def makeQRDinamico(
 
     # 3. Incrustar Logo Central sobre zona despejada
     if logo_info is not None:
-        logo, pos_x, pos_y = logo_info
-        if logo_background_pad and bg_box is not None:
-            bx0, by0, bw, bh = bg_box
-            bg_layer = Image.new("RGBA", (bw, bh), (0, 0, 0, 0))
-            bg_draw = ImageDraw.Draw(bg_layer)
-            if logo_pad_shape == "circle":
-                bg_draw.ellipse([0, 0, bw - 1, bh - 1], fill=logo_bg_rgb + (255,))
-            else:
-                bg_radius = max(4, round(min(bw, bh) * 0.22))
-                bg_draw.rounded_rectangle([0, 0, bw - 1, bh - 1], radius=bg_radius, fill=logo_bg_rgb + (255,))
-            qr_canvas.paste(bg_layer, (bx0, by0), bg_layer)
-        qr_canvas.paste(logo, (pos_x, pos_y), logo)
+        logo, pos_x, pos_y, _logo_sz = logo_info
+        if logo is not None:
+            if logo_background_pad and bg_box is not None:
+                bx0, by0, bw, bh = bg_box
+                bg_layer = Image.new("RGBA", (bw, bh), (0, 0, 0, 0))
+                bg_draw = ImageDraw.Draw(bg_layer)
+                if logo_pad_shape == "circle":
+                    bg_draw.ellipse([0, 0, bw - 1, bh - 1], fill=logo_bg_rgb + (255,))
+                else:
+                    bg_radius = max(4, round(min(bw, bh) * 0.22))
+                    bg_draw.rounded_rectangle([0, 0, bw - 1, bh - 1], radius=bg_radius, fill=logo_bg_rgb + (255,))
+                qr_canvas.paste(bg_layer, (bx0, by0), bg_layer)
+            qr_canvas.paste(logo, (pos_x, pos_y), logo)
 
     # 4. Construir Lienzo Final con textos y marco decorativo ("Scan Me")
     top_text = top_heading.strip() if top_heading else ""
@@ -1083,6 +1185,23 @@ def generate_qr_svg(
                 f"</linearGradient>"
             )
 
+    inline_vector_group = None
+    if logo_info is not None:
+        _logo_obj, pos_x, pos_y, (lw, lh) = logo_info
+        vector_svg_path = _resolve_vector_logo_svg(logo_path)
+        if vector_svg_path:
+            extracted = _extract_inline_svg_logo(
+                vector_svg_path,
+                qr_x + pos_x,
+                qr_y + pos_y,
+                lw,
+                lh,
+                id_prefix="nr-logo-",
+            )
+            if extracted:
+                logo_defs, inline_vector_group = extracted
+                defs_parts.extend(logo_defs)
+
     if defs_parts:
         lines.append(f'<defs>{"".join(defs_parts)}</defs>')
     if eff_rx > 0:
@@ -1284,7 +1403,7 @@ def generate_qr_svg(
 
     # 3. Logo Central embebido en vector
     if logo_info is not None:
-        logo, pos_x, pos_y = logo_info
+        logo, pos_x, pos_y, (lw, lh) = logo_info
         if logo_background_pad and bg_box is not None:
             bx0, by0, bw, bh = bg_box
             if logo_pad_shape == "circle":
@@ -1297,14 +1416,16 @@ def generate_qr_svg(
                 lines.append(
                     f'<rect x="{qr_x + bx0}" y="{qr_y + by0}" width="{bw}" height="{bh}" rx="{bg_r}" fill="{logo_bg_hex}"/>'
                 )
-        buf = BytesIO()
-        logo.save(buf, format="PNG")
-        b64 = base64.b64encode(buf.getvalue()).decode("ascii")
-        lw, lh = logo.size
-        lines.append(
-            f'<image x="{qr_x + pos_x}" y="{qr_y + pos_y}" width="{lw}" height="{lh}" '
-            f'href="data:image/png;base64,{b64}" preserveAspectRatio="xMidYMid meet"/>'
-        )
+        if inline_vector_group is not None:
+            lines.append(inline_vector_group)
+        elif logo is not None:
+            buf = BytesIO()
+            logo.save(buf, format="PNG")
+            b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+            lines.append(
+                f'<image x="{qr_x + pos_x}" y="{qr_y + pos_y}" width="{lw}" height="{lh}" '
+                f'href="data:image/png;base64,{b64}" preserveAspectRatio="xMidYMid meet"/>'
+            )
 
     # 4. Textos superior e inferior y marco decorativo
     svg_font = html.escape(SVG_FONT_STACK_MAP.get(font_family, SVG_FONT_STACK_MAP["Sans-Serif"]))

@@ -208,6 +208,37 @@ class TestQREngine(unittest.TestCase):
             self.assertIn("ESCANEA &lt;AQUÍ&gt; &amp; 1", svg)
             self.assertIn('id="qr-card-clip"', svg)
 
+    def test_nightraven_logo_uses_pure_inline_vector_svg(self):
+        for rel_logo in (
+            "media/brand/renders/nightraven-mark-light.png",
+            "media/brand/renders/nightraven-mark-dark.png",
+        ):
+            svg = qrDinamico.generate_qr_svg(
+                data="https://nightraven.studio/vector",
+                logo_path=os.path.join(ROOT_DIR, rel_logo),
+                module_color="#111827",
+                module_color_end="#2563EB",
+                gradient_type="linear_diag",
+                logo_pad_shape="circle",
+                frame_style="banner_bottom",
+                frame_color="#2563EB",
+                frame_text="NIGHTRAVEN VECTOR",
+            )
+            ET.fromstring(svg)
+            self.assertNotIn("data:image/png;base64,", svg)
+            self.assertIn('id="nr-logo-a"', svg)
+            self.assertIn("url(#nr-logo-a)", svg)
+            self.assertIn('id="qr-mod-grad"', svg)
+            self.assertIn('id="qr-card-clip"', svg)
+
+        # Un PNG genérico (no mark NightRaven) conserva el respaldo raster embebido
+        png_svg = qrDinamico.generate_qr_svg(
+            data="https://nightraven.studio/raster",
+            logo_path=os.path.join(ROOT_DIR, "media/brands/link.png"),
+        )
+        ET.fromstring(png_svg)
+        self.assertIn("data:image/png;base64,", png_svg)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,19 @@
+{
+  "brand_name": "NightRaven",
+  "app_subtitle": "QR Studio",
+  "window_title": "NightRaven · QR Studio",
+  "topbar_tagline": "Generador profesional de códigos QR · Validación de contraste WCAG",
+  "footer_signature": "Erick David Mejía Pérez · NightRaven",
+  "default_caption": "NightRaven · QR Studio",
+  "accent_color": "#2563EB",
+  "accent_hover": "#1D4ED8",
+  "secondary_color": "#B91C1C",
+  "logo_dark_path": "media/brand/renders/nightraven-mark-dark.png",
+  "logo_light_path": "media/brand/renders/nightraven-mark-light.png",
+  "logo_svg_path": "media/brand/originals/nightraven-mark.svg",
+  "app_name": "QRGenerator",
+  "bundle_id": "com.erickmejia.qrgenerator",
+  "icon_win": "media/favicon.ico",
+  "icon_mac": "media/app-icon.icns",
+  "icon_png": "media/app-icon.png"
+}

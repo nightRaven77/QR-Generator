@@ -39,7 +39,7 @@ jobs:
 
       - name: Lint and run tests
         run: |
-          ruff check main.py qrDinamico.py payloads.py build_exe.py theme.py icons.py verifier.py bulk_export.py storage.py tests
+          ruff check main.py qrDinamico.py payloads.py build_exe.py theme.py icons.py verifier.py bulk_export.py storage.py brand.py tests
           python -m unittest discover -s tests -v
 
       - name: Build executable (and Ad-Hoc sign on macOS)
