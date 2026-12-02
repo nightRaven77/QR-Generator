@@ -27,6 +27,7 @@ APP_NAME = "QRGenerator"
 BUNDLE_ID = "com.erickmejia.qrgenerator"
 MAIN_SCRIPT = "main.py"
 ICON_FILE = "media/favicon.ico"
+MACOS_ICON_FILE = "media/app-icon.icns"
 VERSION_TXT = "file_version_info.txt"
 
 
@@ -127,9 +128,10 @@ def run_pyinstaller():
     """Ejecuta PyInstaller con banderas seguras según el sistema operativo"""
     print(f"[BUILD] Iniciando compilación para plataforma: {sys.platform}...")
 
+    selected_icon = MACOS_ICON_FILE if (sys.platform == "darwin" and os.path.exists(MACOS_ICON_FILE)) else ICON_FILE
     icon_arg = []
-    if os.path.exists(ICON_FILE):
-        clean_icon_path = ICON_FILE.replace("\\", "/")
+    if os.path.exists(selected_icon):
+        clean_icon_path = selected_icon.replace("\\", "/")
         icon_arg = [f"--icon={clean_icon_path}"]
     else:
         print("[WARNING] Advertencia: Icono no encontrado. Se usará el predeterminado.")

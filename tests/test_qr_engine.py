@@ -136,6 +136,78 @@ class TestQREngine(unittest.TestCase):
         ratio = qrDinamico.calculate_contrast_ratio((17, 24, 39), (255, 255, 255))
         self.assertGreater(ratio, 17.5)
 
+    def test_gradients_png_svg_and_effective_contrast(self):
+        for gtype, expected_tag in (
+            ("linear_h", "<linearGradient"),
+            ("linear_v", "<linearGradient"),
+            ("linear_diag", "<linearGradient"),
+            ("radial", "<radialGradient"),
+        ):
+            img = qrDinamico.makeQRDinamico(
+                data="https://ejemplo.com/grad",
+                module_color="#111827",
+                module_color_end="#2563EB",
+                gradient_type=gtype,
+                module_shape="rounded",
+                target_resolution=480,
+            )
+            self.assertEqual(img.width, 480)
+            svg = qrDinamico.generate_qr_svg(
+                data="https://ejemplo.com/grad",
+                module_color="#111827",
+                module_color_end="#2563EB",
+                gradient_type=gtype,
+                module_shape="rounded",
+            )
+            ET.fromstring(svg)
+            self.assertIn(expected_tag, svg)
+            self.assertIn("url(#qr-mod-grad)", svg)
+
+        worst = qrDinamico.calculate_effective_contrast(
+            "#111827", "#FFFFFF", gradient_type="linear_diag", module_color_end="#CBD5E1"
+        )
+        self.assertLess(worst, 2.0)
+
+    def test_circular_logo_pad_png_and_svg(self):
+        logo_path = os.path.join(ROOT_DIR, "media/brands/link.png")
+        img = qrDinamico.makeQRDinamico(
+            data="https://ejemplo.com/circle-logo",
+            logo_path=logo_path,
+            logo_pad_shape="circle",
+            logo_background_pad=True,
+            target_resolution=480,
+        )
+        self.assertEqual(img.size, (480, 480))
+        svg = qrDinamico.generate_qr_svg(
+            data="https://ejemplo.com/circle-logo",
+            logo_path=logo_path,
+            logo_pad_shape="circle",
+            logo_background_pad=True,
+        )
+        ET.fromstring(svg)
+        self.assertIn("<circle ", svg)
+
+    def test_decorative_frames_png_and_svg(self):
+        for style in ("minimal_card", "banner_bottom", "banner_top"):
+            img = qrDinamico.makeQRDinamico(
+                data="https://ejemplo.com/frame",
+                frame_style=style,
+                frame_color="#2563EB",
+                frame_text="ESCANEA <AQUÍ> & 1",
+                target_resolution=480,
+            )
+            self.assertEqual(img.width, 480)
+            self.assertGreater(img.height, img.width)
+            svg = qrDinamico.generate_qr_svg(
+                data="https://ejemplo.com/frame",
+                frame_style=style,
+                frame_color="#2563EB",
+                frame_text="ESCANEA <AQUÍ> & 1",
+            )
+            ET.fromstring(svg)
+            self.assertIn("ESCANEA &lt;AQUÍ&gt; &amp; 1", svg)
+            self.assertIn('id="qr-card-clip"', svg)
+
 
 if __name__ == "__main__":
     unittest.main()

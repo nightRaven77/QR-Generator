@@ -124,6 +124,12 @@ class QRStudioApp(customtkinter.CTk):
         self.finder_frame_color = initial["fframe"]
         self.finder_center_color = initial["fcenter"]
         self.logo_background_color = theme.PAPER
+        self.gradient_type_label = tk.StringVar(value="Sólido")
+        self.module_color_end = theme.AZURE
+        self.logo_pad_shape_label = tk.StringVar(value="Cuadrado redondeado")
+        self.frame_style_label = tk.StringVar(value="Sin marco")
+        self.frame_color = theme.AZURE
+        self.frame_text = tk.StringVar(value="ESCANEA AQUÍ")
 
         self.module_shape_label = tk.StringVar(value=theme.MODULE_SHAPE_REVERSE[initial["mshape"]])
         self.finder_frame_label = tk.StringVar(value=theme.FINDER_FRAME_REVERSE[initial["ffshape"]])
@@ -764,6 +770,46 @@ class QRStudioApp(customtkinter.CTk):
             btn.grid(row=r, column=c, padx=4, pady=4, sticky="ew")
             self.color_btns[target] = (title_txt, btn)
 
+        grad_row = customtkinter.CTkFrame(parent, fg_color="transparent")
+        grad_row.pack(fill="x", pady=(2, 8))
+        grad_row.grid_columnconfigure((0, 1), weight=1)
+
+        customtkinter.CTkLabel(
+            grad_row,
+            text="Modo de color de módulos",
+            font=self.fonts.font("label"),
+            text_color=theme.TEXT_SECONDARY,
+        ).grid(row=0, column=0, columnspan=2, sticky="w", padx=4, pady=(0, 4))
+
+        customtkinter.CTkOptionMenu(
+            grad_row,
+            values=list(theme.GRADIENT_TYPE_MAP.keys()),
+            variable=self.gradient_type_label,
+            height=theme.CONTROL_HEIGHT,
+            corner_radius=theme.RADIUS_CONTROL,
+            font=self.fonts.font("body"),
+            fg_color=theme.BG_INPUT,
+            button_color=theme.BG_CONTROL,
+            button_hover_color=theme.BG_CONTROL_HOVER,
+            text_color=theme.TEXT_PRIMARY,
+            command=lambda _v: self._on_gradient_changed(),
+        ).grid(row=1, column=0, padx=4, sticky="ew")
+
+        self.btn_color_module_end = customtkinter.CTkButton(
+            grad_row,
+            text=f"Color final  {self.module_color_end.upper()}",
+            font=self.fonts.font("mono_bold"),
+            height=theme.CONTROL_HEIGHT,
+            corner_radius=theme.RADIUS_CONTROL,
+            border_width=1,
+            border_color=theme.BORDER_STRONG,
+            fg_color=self.module_color_end,
+            hover_color=self.module_color_end,
+            text_color=theme.readable_text_on(self.module_color_end),
+            command=lambda: self._choose_color("module_end"),
+        )
+        self.btn_color_module_end.grid(row=1, column=1, padx=4, sticky="ew")
+
         actions_row = customtkinter.CTkFrame(parent, fg_color="transparent")
         actions_row.pack(fill="x", pady=(4, 0))
         actions_row.grid_columnconfigure((0, 1), weight=1)
@@ -933,6 +979,30 @@ class QRStudioApp(customtkinter.CTk):
         )
         self.btn_color_logo_bg.pack(side="right")
 
+        pad_shape_row = customtkinter.CTkFrame(parent, fg_color="transparent")
+        pad_shape_row.pack(fill="x", pady=(0, 8))
+        pad_shape_row.grid_columnconfigure(1, weight=1)
+        customtkinter.CTkLabel(
+            pad_shape_row,
+            text="Forma del fondo",
+            font=self.fonts.font("label"),
+            text_color=theme.TEXT_SECONDARY,
+        ).grid(row=0, column=0, sticky="w", padx=(0, 10))
+        self.logo_pad_shape_menu = customtkinter.CTkOptionMenu(
+            pad_shape_row,
+            values=list(theme.LOGO_PAD_SHAPE_MAP.keys()),
+            variable=self.logo_pad_shape_label,
+            height=32,
+            corner_radius=theme.RADIUS_CONTROL,
+            font=self.fonts.font("body"),
+            fg_color=theme.BG_INPUT,
+            button_color=theme.BG_CONTROL,
+            button_hover_color=theme.BG_CONTROL_HOVER,
+            text_color=theme.TEXT_PRIMARY,
+            command=lambda _v: self._render_qr_preview(),
+        )
+        self.logo_pad_shape_menu.grid(row=0, column=1, sticky="ew")
+
         # Proporción de logo
         ratio_hdr = customtkinter.CTkFrame(parent, fg_color="transparent")
         ratio_hdr.pack(fill="x")
@@ -1096,6 +1166,60 @@ class QRStudioApp(customtkinter.CTk):
             command=self._on_cap_size_moved,
         )
         self.cap_sz_slider.grid(row=0, column=1, sticky="ew")
+
+        # Marco decorativo ("Scan Me")
+        frame_hdr = customtkinter.CTkFrame(parent, fg_color="transparent")
+        frame_hdr.pack(fill="x", pady=(2, 4))
+        customtkinter.CTkLabel(
+            frame_hdr, text="Marco decorativo", font=self.fonts.font("label"), text_color=theme.TEXT_SECONDARY
+        ).pack(side="left")
+        self.btn_color_frame = customtkinter.CTkButton(
+            frame_hdr,
+            text=f"Marco {self.frame_color.upper()}",
+            font=self.fonts.font("mono_bold"),
+            width=126,
+            height=28,
+            corner_radius=theme.RADIUS_CONTROL,
+            border_width=1,
+            border_color=theme.BORDER_STRONG,
+            fg_color=self.frame_color,
+            hover_color=self.frame_color,
+            text_color=theme.readable_text_on(self.frame_color),
+            command=lambda: self._choose_color("frame"),
+        )
+        self.btn_color_frame.pack(side="right")
+
+        frame_ctrl = customtkinter.CTkFrame(parent, fg_color="transparent")
+        frame_ctrl.pack(fill="x", pady=(0, 10))
+        frame_ctrl.grid_columnconfigure((0, 1), weight=1)
+
+        customtkinter.CTkOptionMenu(
+            frame_ctrl,
+            values=list(theme.FRAME_STYLE_MAP.keys()),
+            variable=self.frame_style_label,
+            height=theme.CONTROL_HEIGHT,
+            corner_radius=theme.RADIUS_CONTROL,
+            font=self.fonts.font("body"),
+            fg_color=theme.BG_INPUT,
+            button_color=theme.BG_CONTROL,
+            button_hover_color=theme.BG_CONTROL_HOVER,
+            text_color=theme.TEXT_PRIMARY,
+            command=lambda _v: self._on_frame_style_changed(),
+        ).grid(row=0, column=0, sticky="ew", padx=(0, 6))
+
+        self.frame_text_entry = customtkinter.CTkEntry(
+            frame_ctrl,
+            textvariable=self.frame_text,
+            placeholder_text="ESCANEA AQUÍ",
+            height=theme.CONTROL_HEIGHT,
+            corner_radius=theme.RADIUS_CONTROL,
+            font=self.fonts.font("body"),
+            fg_color=theme.BG_INPUT,
+            border_color=theme.BORDER_STRONG,
+            text_color=theme.TEXT_PRIMARY,
+        )
+        self.frame_text_entry.grid(row=0, column=1, sticky="ew", padx=(6, 0))
+        self.frame_text_entry.bind("<KeyRelease>", lambda _e: self._schedule_render_preview())
 
         # Tipografía y resolución
         cfg_grid = customtkinter.CTkFrame(parent, fg_color="transparent")
@@ -1902,6 +2026,9 @@ class QRStudioApp(customtkinter.CTk):
         ec_code = theme.ERROR_CORRECTION_LABEL_TO_CODE.get(self.error_correction_label.get(), "H")
         top_txt = self.top_heading_text.get().strip() if self.use_top_heading.get() else ""
         bot_txt = self.bottom_caption_text.get().strip() if self.use_bottom_caption.get() else ""
+        grad_code = theme.GRADIENT_TYPE_MAP.get(self.gradient_type_label.get(), "none")
+        pad_shape = theme.LOGO_PAD_SHAPE_MAP.get(self.logo_pad_shape_label.get(), "rounded")
+        frame_code = theme.FRAME_STYLE_MAP.get(self.frame_style_label.get(), "none")
         return {
             "logo_path": self.logo_path,
             "back_color": self.back_color,
@@ -1915,6 +2042,7 @@ class QRStudioApp(customtkinter.CTk):
             "error_correction": ec_code,
             "logo_ratio": self.logo_ratio.get(),
             "logo_background_pad": self.logo_background_pad.get(),
+            "logo_pad_shape": pad_shape,
             "module_scale": self.module_scale.get(),
             "card_corner_radius": self.card_corner_radius.get(),
             "top_heading": top_txt,
@@ -1926,6 +2054,11 @@ class QRStudioApp(customtkinter.CTk):
             "font_family": theme.QR_FONT_MAP.get(self.qr_font_label.get(), "Sans-Serif"),
             "target_resolution": target_resolution,
             "canvas_padding_px": self.canvas_padding_px.get(),
+            "gradient_type": grad_code,
+            "module_color_end": self.module_color_end if grad_code != "none" else None,
+            "frame_style": frame_code,
+            "frame_color": self.frame_color,
+            "frame_text": self.frame_text.get().strip(),
         }
 
     def _schedule_render_preview(self, delay_ms: int = 60):
@@ -1975,9 +2108,13 @@ class QRStudioApp(customtkinter.CTk):
         self._refresh_contextual_states()
 
     def _update_contrast_badge(self):
-        m_rgb = qrDinamico.hex_to_rgb(self.module_color)
-        b_rgb = qrDinamico.hex_to_rgb(self.back_color)
-        ratio = qrDinamico.calculate_contrast_ratio(m_rgb, b_rgb)
+        grad_code = theme.GRADIENT_TYPE_MAP.get(self.gradient_type_label.get(), "none")
+        ratio = qrDinamico.calculate_effective_contrast(
+            self.module_color,
+            self.back_color,
+            gradient_type=grad_code,
+            module_color_end=self.module_color_end,
+        )
         ratio_txt = f"{ratio:.1f}:1"
 
         has_logo = bool(self.logo_path and os.path.exists(self.logo_path))
@@ -2057,6 +2194,16 @@ class QRStudioApp(customtkinter.CTk):
         self._refresh_contextual_states()
         self._render_qr_preview()
 
+    def _on_gradient_changed(self):
+        self.active_preset_name = None
+        self._refresh_preset_highlight()
+        self._refresh_contextual_states()
+        self._render_qr_preview()
+
+    def _on_frame_style_changed(self):
+        self._refresh_contextual_states()
+        self._render_qr_preview()
+
     def _set_error_correction(self, ec_opt: str):
         self.error_correction_label.set(ec_opt)
         self._refresh_ec_buttons()
@@ -2116,8 +2263,24 @@ class QRStudioApp(customtkinter.CTk):
             hover_color=self.bottom_caption_color,
             text_color=theme.readable_text_on(self.bottom_caption_color),
         )
+        self.btn_color_module_end.configure(
+            text=f"Color final  {self.module_color_end.upper()}",
+            fg_color=self.module_color_end,
+            hover_color=self.module_color_end,
+            text_color=theme.readable_text_on(self.module_color_end),
+        )
+        self.btn_color_frame.configure(
+            text=f"Marco {self.frame_color.upper()}",
+            fg_color=self.frame_color,
+            hover_color=self.frame_color,
+            text_color=theme.readable_text_on(self.frame_color),
+        )
 
     def _refresh_contextual_states(self):
+        # Estado de degradado
+        grad_on = theme.GRADIENT_TYPE_MAP.get(self.gradient_type_label.get(), "none") != "none"
+        self.btn_color_module_end.configure(state="normal" if grad_on else "disabled")
+
         # Estado de logo
         has_logo = bool(self.logo_path and os.path.exists(self.logo_path))
         self.remove_logo_btn.configure(
@@ -2129,6 +2292,7 @@ class QRStudioApp(customtkinter.CTk):
         self.logo_ratio_slider.configure(state="normal" if has_logo else "disabled")
         pad_color_active = has_logo and self.logo_background_pad.get()
         self.btn_color_logo_bg.configure(state="normal" if pad_color_active else "disabled")
+        self.logo_pad_shape_menu.configure(state="normal" if pad_color_active else "disabled")
 
         for b_btn, paths in self.brand_logo_entries:
             if self.logo_path in paths:
@@ -2136,7 +2300,7 @@ class QRStudioApp(customtkinter.CTk):
             else:
                 b_btn.configure(border_color=theme.BORDER_SUBTLE, border_width=1)
 
-        # Estado de encabezado / leyenda
+        # Estado de encabezado / leyenda / marco decorativo
         head_on = self.use_top_heading.get()
         self.head_entry.configure(
             state="normal" if head_on else "disabled",
@@ -2152,6 +2316,13 @@ class QRStudioApp(customtkinter.CTk):
         )
         self.cap_sz_slider.configure(state="normal" if cap_on else "disabled")
         self.btn_color_cap.configure(state="normal" if cap_on else "disabled")
+
+        frame_on = theme.FRAME_STYLE_MAP.get(self.frame_style_label.get(), "none") != "none"
+        self.btn_color_frame.configure(state="normal" if frame_on else "disabled")
+        self.frame_text_entry.configure(
+            state="normal" if frame_on else "disabled",
+            fg_color=theme.BG_INPUT if frame_on else theme.BG_DISABLED,
+        )
 
         # Estado de Bulk
         if self.current_payload_type == "Bulk":
@@ -2173,18 +2344,23 @@ class QRStudioApp(customtkinter.CTk):
     def _choose_color(self, target: str):
         initial_map = {
             "module": self.module_color,
+            "module_end": self.module_color_end,
             "back": self.back_color,
             "fframe": self.finder_frame_color,
             "fcenter": self.finder_center_color,
             "logobg": self.logo_background_color,
             "head": self.top_heading_color,
             "cap": self.bottom_caption_color,
+            "frame": self.frame_color,
         }
         color = colorchooser.askcolor(color=initial_map.get(target, theme.OBSIDIAN), title="Selecciona un color")
         if color and color[1]:
             hex_c = color[1]
             if target == "module":
                 self.module_color = hex_c
+                self.active_preset_name = None
+            elif target == "module_end":
+                self.module_color_end = hex_c
                 self.active_preset_name = None
             elif target == "back":
                 self.back_color = hex_c
@@ -2202,6 +2378,8 @@ class QRStudioApp(customtkinter.CTk):
                 self.top_heading_color = hex_c
             elif target == "cap":
                 self.bottom_caption_color = hex_c
+            elif target == "frame":
+                self.frame_color = hex_c
 
             self._refresh_preset_highlight()
             self._refresh_color_buttons()
@@ -2225,6 +2403,7 @@ class QRStudioApp(customtkinter.CTk):
         self.back_color = preset["back"]
         self.finder_frame_color = preset["fframe"]
         self.finder_center_color = preset["fcenter"]
+        self.gradient_type_label.set("Sólido")
         self._sync_nightraven_logo_variant()
 
         self.module_shape_label.set(theme.MODULE_SHAPE_REVERSE.get(preset["mshape"], "Cuadrado"))
@@ -2233,6 +2412,7 @@ class QRStudioApp(customtkinter.CTk):
 
         self._refresh_preset_highlight()
         self._refresh_color_buttons()
+        self._refresh_contextual_states()
         self._render_qr_preview()
         self._save_current_settings()
 
@@ -2267,6 +2447,12 @@ class QRStudioApp(customtkinter.CTk):
             "bottom_caption_color": self.bottom_caption_color,
             "bottom_caption_size": int(self.bottom_caption_size.get()),
             "font_family": theme.QR_FONT_MAP.get(self.qr_font_label.get(), "Sans-Serif"),
+            "gradient_type": theme.GRADIENT_TYPE_MAP.get(self.gradient_type_label.get(), "none"),
+            "module_color_end": self.module_color_end,
+            "logo_pad_shape": theme.LOGO_PAD_SHAPE_MAP.get(self.logo_pad_shape_label.get(), "rounded"),
+            "frame_style": theme.FRAME_STYLE_MAP.get(self.frame_style_label.get(), "none"),
+            "frame_color": self.frame_color,
+            "frame_text": self.frame_text.get(),
             "logo_path": logo_path,
             "nightraven_logo_active": bool(self._nightraven_logo_active),
         }
@@ -2277,12 +2463,14 @@ class QRStudioApp(customtkinter.CTk):
         self.active_preset_name = design.get("active_preset_name")
         for attr in (
             "module_color",
+            "module_color_end",
             "back_color",
             "finder_frame_color",
             "finder_center_color",
             "logo_background_color",
             "top_heading_color",
             "bottom_caption_color",
+            "frame_color",
         ):
             val = design.get(attr)
             if isinstance(val, str) and val.startswith("#"):
@@ -2297,6 +2485,18 @@ class QRStudioApp(customtkinter.CTk):
         fcshape = design.get("finder_center_shape")
         if fcshape in theme.FINDER_CENTER_REVERSE:
             self.finder_center_label.set(theme.FINDER_CENTER_REVERSE[fcshape])
+
+        grad_code = design.get("gradient_type", "none")
+        if grad_code in theme.GRADIENT_TYPE_REVERSE:
+            self.gradient_type_label.set(theme.GRADIENT_TYPE_REVERSE[grad_code])
+        pad_shape = design.get("logo_pad_shape", "rounded")
+        if pad_shape in theme.LOGO_PAD_SHAPE_REVERSE:
+            self.logo_pad_shape_label.set(theme.LOGO_PAD_SHAPE_REVERSE[pad_shape])
+        frame_code = design.get("frame_style", "none")
+        if frame_code in theme.FRAME_STYLE_REVERSE:
+            self.frame_style_label.set(theme.FRAME_STYLE_REVERSE[frame_code])
+        if isinstance(design.get("frame_text"), str):
+            self.frame_text.set(design["frame_text"])
 
         ec_code = str(design.get("error_correction", "")).upper()
         for opt, code in theme.ERROR_CORRECTION_LABEL_TO_CODE.items():
@@ -2747,7 +2947,13 @@ class QRStudioApp(customtkinter.CTk):
         self.logo_ratio_val_lbl.configure(text="22%")
         self.logo_background_pad.set(True)
         self.logo_background_color = theme.PAPER
+        self.logo_pad_shape_label.set("Cuadrado redondeado")
         self.logo_status_lbl.configure(text="Sin logo seleccionado", text_color=theme.TEXT_MUTED)
+        self.gradient_type_label.set("Sólido")
+        self.module_color_end = theme.AZURE
+        self.frame_style_label.set("Sin marco")
+        self.frame_color = theme.AZURE
+        self.frame_text.set("ESCANEA AQUÍ")
         self.use_top_heading.set(False)
         self.top_heading_text.set("Escanea aquí")
         self.top_heading_color = theme.OBSIDIAN

@@ -50,6 +50,21 @@ class TestBrandCompliance(unittest.TestCase):
             self.assertEqual(app_im.size, (1024, 1024))
             self.assertEqual(app_im.getpixel((0, 0))[3], 0)
 
+        icns_path = os.path.join(ROOT_DIR, "media/app-icon.icns")
+        self.assertTrue(os.path.exists(icns_path), "Falta media/app-icon.icns")
+        self.assertGreater(os.path.getsize(icns_path), 10240)
+        with open(icns_path, "rb") as fh:
+            self.assertEqual(fh.read(4), b"icns")
+
+        fonts_dir = os.path.join(ROOT_DIR, "media/fonts")
+        if os.path.isdir(fonts_dir):
+            ttf_files = [f for f in os.listdir(fonts_dir) if f.lower().endswith((".ttf", ".otf"))]
+            if ttf_files:
+                self.assertTrue(
+                    os.path.exists(os.path.join(fonts_dir, "OFL.txt")),
+                    "Falta media/fonts/OFL.txt para las fuentes empaquetadas (Manual §05)",
+                )
+
     def test_theme_wcag_contrast_pairs(self):
         # Verificar pares texto/fondo en modo claro (0) y oscuro (1) >= 4.5:1
         pairs = [

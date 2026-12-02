@@ -235,6 +235,29 @@ QR_FONT_MAP = {
 }
 QR_FONT_REVERSE = {v: k for k, v in QR_FONT_MAP.items()}
 
+GRADIENT_TYPE_MAP = {
+    "Sólido": "none",
+    "Lineal horizontal": "linear_h",
+    "Lineal vertical": "linear_v",
+    "Diagonal": "linear_diag",
+    "Radial": "radial",
+}
+GRADIENT_TYPE_REVERSE = {v: k for k, v in GRADIENT_TYPE_MAP.items()}
+
+LOGO_PAD_SHAPE_MAP = {
+    "Cuadrado redondeado": "rounded",
+    "Círculo": "circle",
+}
+LOGO_PAD_SHAPE_REVERSE = {v: k for k, v in LOGO_PAD_SHAPE_MAP.items()}
+
+FRAME_STYLE_MAP = {
+    "Sin marco": "none",
+    "Tarjeta minimal": "minimal_card",
+    "Etiqueta inferior": "banner_bottom",
+    "Etiqueta superior": "banner_top",
+}
+FRAME_STYLE_REVERSE = {v: k for k, v in FRAME_STYLE_MAP.items()}
+
 WIFI_SECURITY_MAP = {
     "WPA / WPA2": "WPA",
     "WEP": "WEP",

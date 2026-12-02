@@ -2,6 +2,7 @@
 
 import base64
 import html
+import math
 import os
 import subprocess
 import sys
@@ -112,6 +113,30 @@ def calculate_contrast_ratio(color1: tuple, color2: tuple) -> float:
     return (max(l1, l2) + 0.05) / (min(l1, l2) + 0.05)
 
 
+def calculate_effective_contrast(
+    module_color,
+    back_color,
+    gradient_type: str = "none",
+    module_color_end=None,
+) -> float:
+    """Calcula el peor caso de contraste WCAG considerando degradados activos."""
+    back_rgb = hex_to_rgb(back_color)
+    start_rgb = hex_to_rgb(module_color)
+    ratio_start = calculate_contrast_ratio(start_rgb, back_rgb)
+    if gradient_type and gradient_type != "none" and module_color_end is not None:
+        end_rgb = hex_to_rgb(module_color_end)
+        ratio_end = calculate_contrast_ratio(end_rgb, back_rgb)
+        return min(ratio_start, ratio_end)
+    return ratio_start
+
+
+def _readable_rgb_on(bg_rgb: tuple[int, int, int]) -> tuple[int, int, int]:
+    """Devuelve Obsidian o Paper según cuál garantice mayor contraste sobre bg_rgb."""
+    dark = (17, 24, 39)
+    light = (255, 255, 255)
+    return dark if calculate_contrast_ratio(dark, bg_rgb) >= calculate_contrast_ratio(light, bg_rgb) else light
+
+
 def is_finder_pattern(r: int, c: int, matrix_size: int) -> bool:
     """Determina si una celda (r, c) pertenece a uno de los 3 Finder Patterns (7x7)."""
     if r < 7 and c < 7:
@@ -123,8 +148,27 @@ def is_finder_pattern(r: int, c: int, matrix_size: int) -> bool:
     return False
 
 
+def _get_bundled_font_path(filename: str) -> str | None:
+    """Busca una fuente empaquetada en media/fonts/ compatible con ejecución local y PyInstaller."""
+    base_dir = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    candidate = os.path.join(base_dir, "media", "fonts", filename)
+    return candidate if os.path.isfile(candidate) else None
+
+
 def get_best_system_font(font_size: int, font_family: str = "Sans-Serif"):
-    """Busca la fuente según la familia elegida con fallback seguro."""
+    """Busca primero fuentes empaquetadas en media/fonts/ y luego fuentes del sistema."""
+    bundled_map = {
+        "Sans-Serif": ("Inter-Bold.ttf", "Inter-Regular.ttf"),
+        "Monospace": ("JetBrainsMono-Bold.ttf", "JetBrainsMono-Regular.ttf"),
+    }
+    for fname in bundled_map.get(font_family, ()):
+        fpath = _get_bundled_font_path(fname)
+        if fpath:
+            try:
+                return ImageFont.truetype(fpath, font_size)
+            except Exception:
+                pass
+
     candidates = FONT_FAMILY_MAP.get(font_family, FONT_FAMILY_MAP["Sans-Serif"])
     for font_name in candidates:
         try:
@@ -197,6 +241,51 @@ def _draw_heart_polygon(draw, cx: float, cy: float, width: float, fill_rgb: tupl
     draw.polygon(points, fill=fill_rgb)
 
 
+def _create_gradient_image(size: int, start_rgb: tuple, end_rgb: tuple, gradient_type: str) -> Image.Image:
+    """Genera un degradado RGB suave de dimensiones (size x size) sin dependencias externas."""
+    sr, sg, sb = start_rgb[:3]
+    er, eg, eb = end_rgb[:3]
+
+    def lerp_rgb(t: float) -> tuple[int, int, int]:
+        clamped = 0.0 if t < 0.0 else (1.0 if t > 1.0 else t)
+        return (
+            round(sr + (er - sr) * clamped),
+            round(sg + (eg - sg) * clamped),
+            round(sb + (eb - sb) * clamped),
+        )
+
+    if gradient_type == "linear_h":
+        strip = Image.new("RGB", (256, 1))
+        strip.putdata([lerp_rgb(x / 255.0) for x in range(256)])
+        return strip.resize((size, size), Image.Resampling.BILINEAR)
+
+    if gradient_type == "linear_v":
+        strip = Image.new("RGB", (1, 256))
+        strip.putdata([lerp_rgb(y / 255.0) for y in range(256)])
+        return strip.resize((size, size), Image.Resampling.BILINEAR)
+
+    grid_n = 128
+    grid = Image.new("RGB", (grid_n, grid_n))
+    pixels = []
+    if gradient_type == "radial":
+        denom = float(grid_n - 1)
+        for y in range(grid_n):
+            dy = (y - (grid_n - 1) / 2.0) / denom
+            for x in range(grid_n):
+                dx = (x - (grid_n - 1) / 2.0) / denom
+                t = math.hypot(dx, dy) / 0.70
+                pixels.append(lerp_rgb(t))
+    else:  # linear_diag
+        denom = float(grid_n - 1)
+        for y in range(grid_n):
+            ty = y / denom
+            for x in range(grid_n):
+                t = ((x / denom) + ty) * 0.5
+                pixels.append(lerp_rgb(t))
+    grid.putdata(pixels)
+    return grid.resize((size, size), Image.Resampling.BILINEAR)
+
+
 def _compute_logo_layout(
     logo_path: str,
     qr_draw_size: int,
@@ -205,6 +294,7 @@ def _compute_logo_layout(
     matrix_size: int,
     logo_ratio: float,
     logo_background_pad: bool,
+    logo_pad_shape: str = "rounded",
 ):
     """Calcula dimensiones del logo reescalado y las celdas completas que deben despejarse."""
     if not logo_path or not os.path.exists(logo_path):
@@ -221,7 +311,11 @@ def _compute_logo_layout(
         return None, set(), None
 
     logo_target_size = max(16, round(qr_draw_size * logo_ratio))
-    scale = logo_target_size / float(max(lw, lh))
+    pad = max(2, round(box_size * 0.45)) if logo_background_pad else max(2, round(box_size * 0.25))
+    is_circle_pad = logo_background_pad and logo_pad_shape == "circle"
+
+    target_dim = max(16, round(logo_target_size * 0.78)) if is_circle_pad else logo_target_size
+    scale = target_dim / float(max(lw, lh))
     new_w = max(1, round(lw * scale))
     new_h = max(1, round(lh * scale))
     if (new_w, new_h) != (lw, lh):
@@ -230,33 +324,52 @@ def _compute_logo_layout(
     pos_x = (qr_draw_size - new_w) // 2
     pos_y = (qr_draw_size - new_h) // 2
 
-    pad = max(2, round(box_size * 0.45)) if logo_background_pad else max(2, round(box_size * 0.25))
-    bg_x0 = pos_x - pad
-    bg_y0 = pos_y - pad
-    bg_w = new_w + pad * 2
-    bg_h = new_h + pad * 2
-    bg_box = (bg_x0, bg_y0, bg_w, bg_h)
-
-    # Whole-Cell Knockout: omitir celdas completas que intersecten la zona del logo + margen
     knockout_cells: set[tuple[int, int]] = set()
     guard = box_size * 0.12
-    kx0 = bg_x0 - guard
-    ky0 = bg_y0 - guard
-    kx1 = bg_x0 + bg_w + guard
-    ky1 = bg_y0 + bg_h + guard
 
-    for r in range(matrix_size):
-        cy0 = (r + border) * box_size
-        cy1 = cy0 + box_size
-        if cy1 <= ky0 or cy0 >= ky1:
-            continue
-        for c in range(matrix_size):
-            if is_finder_pattern(r, c, matrix_size):
+    if is_circle_pad:
+        diam = max(logo_target_size + pad * 2, math.ceil(math.hypot(new_w, new_h)) + pad)
+        bg_x0 = (qr_draw_size - diam) // 2
+        bg_y0 = (qr_draw_size - diam) // 2
+        bg_box = (bg_x0, bg_y0, diam, diam)
+
+        cx_qr = qr_draw_size / 2.0
+        cy_qr = qr_draw_size / 2.0
+        radius_limit = (diam / 2.0) + guard + (box_size * 0.52)
+
+        for r in range(matrix_size):
+            cell_cy = (r + border + 0.5) * box_size
+            for c in range(matrix_size):
+                if is_finder_pattern(r, c, matrix_size):
+                    continue
+                cell_cx = (c + border + 0.5) * box_size
+                if math.hypot(cell_cx - cx_qr, cell_cy - cy_qr) < radius_limit:
+                    knockout_cells.add((r, c))
+    else:
+        bg_x0 = pos_x - pad
+        bg_y0 = pos_y - pad
+        bg_w = new_w + pad * 2
+        bg_h = new_h + pad * 2
+        bg_box = (bg_x0, bg_y0, bg_w, bg_h)
+
+        # Whole-Cell Knockout: omitir celdas completas que intersecten la zona del logo + margen
+        kx0 = bg_x0 - guard
+        ky0 = bg_y0 - guard
+        kx1 = bg_x0 + bg_w + guard
+        ky1 = bg_y0 + bg_h + guard
+
+        for r in range(matrix_size):
+            cy0 = (r + border) * box_size
+            cy1 = cy0 + box_size
+            if cy1 <= ky0 or cy0 >= ky1:
                 continue
-            cx0 = (c + border) * box_size
-            cx1 = cx0 + box_size
-            if cx1 > kx0 and cx0 < kx1:
-                knockout_cells.add((r, c))
+            for c in range(matrix_size):
+                if is_finder_pattern(r, c, matrix_size):
+                    continue
+                cx0 = (c + border) * box_size
+                cx1 = cx0 + box_size
+                if cx1 > kx0 and cx0 < kx1:
+                    knockout_cells.add((r, c))
 
     return (logo, pos_x, pos_y), knockout_cells, bg_box
 
@@ -315,6 +428,12 @@ def makeQRDinamico(
     canvas_padding_px: int = 40,
     box_size: int | None = None,
     border: int = 4,
+    gradient_type: str = "none",
+    module_color_end: tuple | str | None = None,
+    logo_pad_shape: str = "rounded",
+    frame_style: str = "none",
+    frame_color: tuple | str | None = None,
+    frame_text: str = "ESCANEA AQUÍ",
 ) -> Image.Image:
     """Genera la imagen PIL del código QR a resolución nativa con supersampling 2x."""
     if not data or not str(data).strip():
@@ -327,6 +446,10 @@ def makeQRDinamico(
     logo_bg_rgb = hex_to_rgb(logo_background_color) if logo_background_color else back_rgb
     head_rgb = hex_to_rgb(top_heading_color) if top_heading_color else module_rgb
     cap_rgb = hex_to_rgb(bottom_caption_color) if bottom_caption_color else module_rgb
+
+    grad_type = gradient_type if gradient_type in ("linear_h", "linear_v", "linear_diag", "radial") else "none"
+    use_gradient = grad_type != "none" and module_color_end is not None
+    end_rgb = hex_to_rgb(module_color_end) if use_gradient else module_rgb
 
     matrix = _build_qr_matrix(data, error_correction)
     matrix_size = len(matrix)
@@ -349,7 +472,14 @@ def makeQRDinamico(
     draw = ImageDraw.Draw(qr_canvas)
 
     logo_info, knockout_cells, bg_box = _compute_logo_layout(
-        logo_path, qr_draw_size, work_box, border, matrix_size, logo_ratio, logo_background_pad
+        logo_path,
+        qr_draw_size,
+        work_box,
+        border,
+        matrix_size,
+        logo_ratio,
+        logo_background_pad,
+        logo_pad_shape=logo_pad_shape,
     )
 
     m_scale = max(0.5, min(1.0, module_scale))
@@ -363,6 +493,17 @@ def makeQRDinamico(
             and not is_finder_pattern(rr, cc, matrix_size)
             and (rr, cc) not in knockout_cells
         )
+
+    if use_gradient:
+        body_mask = Image.new("L", (qr_draw_size, qr_draw_size), 0)
+        body_draw = ImageDraw.Draw(body_mask)
+        body_fill = 255
+        body_back = 0
+    else:
+        body_mask = None
+        body_draw = draw
+        body_fill = module_rgb
+        body_back = back_rgb
 
     # 1. Dibujar Módulos del Cuerpo (coordenadas exactas x1 = x + w - 1)
     for r in range(matrix_size):
@@ -385,38 +526,38 @@ def makeQRDinamico(
 
             if module_shape in ["dots", "circle"]:
                 pad = max(1, round(mw * 0.10))
-                draw.ellipse([mx0 + pad, my0 + pad, mx1 - pad, my1 - pad], fill=module_rgb)
+                body_draw.ellipse([mx0 + pad, my0 + pad, mx1 - pad, my1 - pad], fill=body_fill)
 
             elif module_shape == "organic":
                 draw_custom_rounded_cell(
-                    draw, mx0, my0, mw, round(mw * 0.36), module_rgb, back_rgb, True, True, True, True
+                    body_draw, mx0, my0, mw, round(mw * 0.36), body_fill, body_back, True, True, True, True
                 )
 
             elif module_shape in ["leaf", "teardrop"]:
                 draw_custom_rounded_cell(
-                    draw, mx0, my0, mw, round(mw * 0.42), module_rgb, back_rgb, False, True, True, True
+                    body_draw, mx0, my0, mw, round(mw * 0.42), body_fill, body_back, False, True, True, True
                 )
 
             elif module_shape == "soft_rounded":
                 draw_custom_rounded_cell(
-                    draw, mx0, my0, mw, round(mw * 0.28), module_rgb, back_rgb, True, True, True, True
+                    body_draw, mx0, my0, mw, round(mw * 0.28), body_fill, body_back, True, True, True, True
                 )
 
             elif module_shape == "gapped_square":
                 gap = max(1, round(mw * 0.12))
-                draw.rectangle(
+                body_draw.rectangle(
                     [mx0 + gap, my0 + gap, mx1 - gap, my1 - gap],
-                    fill=module_rgb,
+                    fill=body_fill,
                 )
 
             elif module_shape == "diamond":
                 cx, cy = x + work_box / 2.0, y + work_box / 2.0
                 hw = mw / 2.15
-                draw.polygon([(cx, cy - hw), (cx + hw, cy), (cx, cy + hw), (cx - hw, cy)], fill=module_rgb)
+                body_draw.polygon([(cx, cy - hw), (cx + hw, cy), (cx, cy + hw), (cx - hw, cy)], fill=body_fill)
 
             elif module_shape == "pebble":
                 pad = max(1, round(mw * 0.08))
-                draw.ellipse([mx0 + pad, my0 + pad, mx1 - pad, my1 - pad], fill=module_rgb)
+                body_draw.ellipse([mx0 + pad, my0 + pad, mx1 - pad, my1 - pad], fill=body_fill)
 
             elif module_shape == "star":
                 cx, cy = x + work_box / 2.0, y + work_box / 2.0
@@ -432,16 +573,16 @@ def makeQRDinamico(
                     (cx - hw, cy),
                     (cx - qw, cy - qw),
                 ]
-                draw.polygon(points, fill=module_rgb)
+                body_draw.polygon(points, fill=body_fill)
 
             elif module_shape == "heart":
-                _draw_heart_polygon(draw, x + work_box / 2.0, y + work_box / 2.0, mw, module_rgb)
+                _draw_heart_polygon(body_draw, x + work_box / 2.0, y + work_box / 2.0, mw, body_fill)
 
             elif module_shape == "cross":
                 cx, cy = x + work_box / 2.0, y + work_box / 2.0
                 w3 = mw / 3.0
-                draw.rectangle([cx - w3 / 2, cy - mw / 2, cx + w3 / 2, cy + mw / 2], fill=module_rgb)
-                draw.rectangle([cx - mw / 2, cy - w3 / 2, cx + mw / 2, cy + w3 / 2], fill=module_rgb)
+                body_draw.rectangle([cx - w3 / 2, cy - mw / 2, cx + w3 / 2, cy + mw / 2], fill=body_fill)
+                body_draw.rectangle([cx - mw / 2, cy - w3 / 2, cx + mw / 2, cy + w3 / 2], fill=body_fill)
 
             elif module_shape == "rounded":
                 tl = (not has_top) and (not has_left)
@@ -449,7 +590,7 @@ def makeQRDinamico(
                 br = (not has_bottom) and (not has_right)
                 bl = (not has_bottom) and (not has_left)
                 draw_custom_rounded_cell(
-                    draw, x, y, work_box, round(work_box * 0.48), module_rgb, back_rgb, tl, tr, br, bl
+                    body_draw, x, y, work_box, round(work_box * 0.48), body_fill, body_back, tl, tr, br, bl
                 )
 
             elif module_shape == "horizontal_bars":
@@ -457,17 +598,25 @@ def makeQRDinamico(
                 hx1 = (x + work_box - 1) if has_right else (x + work_box - round(work_box * 0.10) - 1)
                 hy0 = y + round(work_box * 0.15)
                 hy1 = y + work_box - round(work_box * 0.15) - 1
-                draw.rectangle([hx0, hy0, hx1, hy1], fill=module_rgb)
+                body_draw.rectangle([hx0, hy0, hx1, hy1], fill=body_fill)
 
             elif module_shape == "vertical_bars":
                 vx0 = x + round(work_box * 0.15)
                 vx1 = x + work_box - round(work_box * 0.15) - 1
                 vy0 = y if has_top else (y + round(work_box * 0.10))
                 vy1 = (y + work_box - 1) if has_bottom else (y + work_box - round(work_box * 0.10) - 1)
-                draw.rectangle([vx0, vy0, vx1, vy1], fill=module_rgb)
+                body_draw.rectangle([vx0, vy0, vx1, vy1], fill=body_fill)
 
             else:  # square
-                draw.rectangle([mx0, my0, mx1, my1], fill=module_rgb)
+                body_draw.rectangle([mx0, my0, mx1, my1], fill=body_fill)
+
+    if use_gradient and body_mask is not None:
+        data_off = border * work_box
+        data_size = matrix_size * work_box
+        grad_rgb = _create_gradient_image(data_size, module_rgb, end_rgb, grad_type)
+        grad_rgba = grad_rgb.convert("RGBA")
+        sub_mask = body_mask.crop((data_off, data_off, data_off + data_size, data_off + data_size))
+        qr_canvas.paste(grad_rgba, (data_off, data_off), sub_mask)
 
     # 2. Dibujar Finder Patterns con radios concéntricos exactos
     finder_positions = [
@@ -559,17 +708,25 @@ def makeQRDinamico(
             bx0, by0, bw, bh = bg_box
             bg_layer = Image.new("RGBA", (bw, bh), (0, 0, 0, 0))
             bg_draw = ImageDraw.Draw(bg_layer)
-            bg_radius = max(4, round(min(bw, bh) * 0.22))
-            bg_draw.rounded_rectangle([0, 0, bw - 1, bh - 1], radius=bg_radius, fill=logo_bg_rgb + (255,))
+            if logo_pad_shape == "circle":
+                bg_draw.ellipse([0, 0, bw - 1, bh - 1], fill=logo_bg_rgb + (255,))
+            else:
+                bg_radius = max(4, round(min(bw, bh) * 0.22))
+                bg_draw.rounded_rectangle([0, 0, bw - 1, bh - 1], radius=bg_radius, fill=logo_bg_rgb + (255,))
             qr_canvas.paste(bg_layer, (bx0, by0), bg_layer)
         qr_canvas.paste(logo, (pos_x, pos_y), logo)
 
-    # 4. Construir Lienzo Final con textos nítidos a resolución de trabajo
+    # 4. Construir Lienzo Final con textos y marco decorativo ("Scan Me")
     top_text = top_heading.strip() if top_heading else ""
     bot_text = bottom_caption.strip() if bottom_caption else ""
 
+    f_style = frame_style if frame_style in ("none", "minimal_card", "banner_bottom", "banner_top") else "none"
+    f_rgb = hex_to_rgb(frame_color) if frame_color else module_rgb
+    f_text = (frame_text or "").strip() if f_style != "none" else ""
+
     req_head_sz = max(12, round(top_heading_size * scale_factor))
     req_cap_sz = max(12, round(bottom_caption_size * scale_factor))
+    req_frame_sz = max(12, round(20 * scale_factor))
     max_text_width = max(120, qr_draw_size - (work_box * 2))
 
     font_h, tb_h, _ = (
@@ -582,29 +739,60 @@ def makeQRDinamico(
         if bot_text
         else (None, (0, 0, 0, 0), 0)
     )
+    font_f, tb_f, _ = (
+        _fit_text_font(f_text, req_frame_sz, font_family, max_text_width)
+        if f_text
+        else (None, (0, 0, 0, 0), 0)
+    )
 
     head_w = tb_h[2] - tb_h[0]
     head_h = tb_h[3] - tb_h[1]
     cap_w = tb_c[2] - tb_c[0]
     cap_h = tb_c[3] - tb_c[1]
+    f_txt_w = tb_f[2] - tb_f[0]
+    f_txt_h = tb_f[3] - tb_f[1]
 
     text_gap = max(12, round(work_box * 0.7))
     header_space = (head_h + text_gap) if (top_text and font_h) else 0
     caption_space = (cap_h + text_gap) if (bot_text and font_c) else 0
 
-    total_w = qr_draw_size + (pad_px * 2)
-    total_h = qr_draw_size + (pad_px * 2) + header_space + caption_space
+    stroke_w = 0
+    banner_h = 0
+    extra_side = 0
+    extra_top = 0
+    extra_bot = 0
+
+    if f_style == "minimal_card":
+        stroke_w = max(4, round(work_box * 0.28))
+        frame_inset = stroke_w * 2
+        extra_side = frame_inset
+        extra_top = frame_inset
+        extra_bot = frame_inset + ((f_txt_h + text_gap) if (f_text and font_f) else 0)
+    elif f_style in ("banner_bottom", "banner_top"):
+        stroke_w = max(4, round(work_box * 0.24))
+        frame_inset = stroke_w * 2
+        extra_side = frame_inset
+        banner_h = max(round(work_box * 3.0), (f_txt_h if (f_text and font_f) else 0) + round(work_box * 1.4))
+        if f_style == "banner_bottom":
+            extra_top = frame_inset
+            extra_bot = banner_h
+        else:
+            extra_top = banner_h
+            extra_bot = frame_inset
+
+    total_w = qr_draw_size + ((pad_px + extra_side) * 2)
+    total_h = qr_draw_size + (pad_px * 2) + header_space + caption_space + extra_top + extra_bot
 
     final_img = Image.new("RGBA", (total_w, total_h), back_rgb + (255,))
     final_draw = ImageDraw.Draw(final_img)
 
-    qr_x = pad_px
-    qr_y = pad_px + header_space
+    qr_x = pad_px + extra_side
+    qr_y = extra_top + pad_px + header_space
     final_img.paste(qr_canvas, (qr_x, qr_y), qr_canvas)
 
     if top_text and font_h:
         tx = (total_w - head_w) // 2 - tb_h[0]
-        ty = pad_px - tb_h[1]
+        ty = extra_top + pad_px - tb_h[1]
         final_draw.text((tx, ty), top_text, fill=head_rgb, font=font_h)
 
     if bot_text and font_c:
@@ -612,15 +800,43 @@ def makeQRDinamico(
         ty = qr_y + qr_draw_size + (text_gap // 2) - tb_c[1]
         final_draw.text((tx, ty), bot_text, fill=cap_rgb, font=font_c)
 
-    if card_corner_radius > 0:
-        c_rad = int(min(total_w, total_h) * (card_corner_radius / 100.0))
-        if c_rad > 0:
-            mask = Image.new("L", (total_w, total_h), 0)
-            mask_draw = ImageDraw.Draw(mask)
-            mask_draw.rounded_rectangle([0, 0, total_w - 1, total_h - 1], radius=c_rad, fill=255)
-            rounded_card = Image.new("RGBA", (total_w, total_h), (0, 0, 0, 0))
-            rounded_card.paste(final_img, (0, 0), mask)
-            final_img = rounded_card
+    if f_style == "minimal_card":
+        if f_text and font_f:
+            tx = (total_w - f_txt_w) // 2 - tb_f[0]
+            ty = qr_y + qr_draw_size + caption_space + (text_gap // 2) - tb_f[1]
+            final_draw.text((tx, ty), f_text, fill=f_rgb, font=font_f)
+    elif f_style == "banner_bottom":
+        by0 = total_h - banner_h
+        final_draw.rectangle([0, by0, total_w - 1, total_h - 1], fill=f_rgb + (255,))
+        if f_text and font_f:
+            tx = (total_w - f_txt_w) // 2 - tb_f[0]
+            ty = by0 + (banner_h - f_txt_h) // 2 - tb_f[1]
+            final_draw.text((tx, ty), f_text, fill=_readable_rgb_on(f_rgb), font=font_f)
+    elif f_style == "banner_top":
+        final_draw.rectangle([0, 0, total_w - 1, banner_h - 1], fill=f_rgb + (255,))
+        if f_text and font_f:
+            tx = (total_w - f_txt_w) // 2 - tb_f[0]
+            ty = (banner_h - f_txt_h) // 2 - tb_f[1]
+            final_draw.text((tx, ty), f_text, fill=_readable_rgb_on(f_rgb), font=font_f)
+
+    base_rad = int(min(total_w, total_h) * (card_corner_radius / 100.0)) if card_corner_radius > 0 else 0
+    if f_style == "minimal_card":
+        eff_rad = max(base_rad, round(min(total_w, total_h) * 0.04))
+    elif f_style in ("banner_bottom", "banner_top"):
+        eff_rad = max(base_rad, round(min(total_w, total_h) * 0.045))
+    else:
+        eff_rad = base_rad
+
+    if f_style != "none" and stroke_w > 0:
+        final_draw.rounded_rectangle([0, 0, total_w - 1, total_h - 1], radius=eff_rad, outline=f_rgb, width=stroke_w)
+
+    if eff_rad > 0:
+        mask = Image.new("L", (total_w, total_h), 0)
+        mask_draw = ImageDraw.Draw(mask)
+        mask_draw.rounded_rectangle([0, 0, total_w - 1, total_h - 1], radius=eff_rad, fill=255)
+        rounded_card = Image.new("RGBA", (total_w, total_h), (0, 0, 0, 0))
+        rounded_card.paste(final_img, (0, 0), mask)
+        final_img = rounded_card
 
     # Downsample único 2x -> 1x con LANCZOS para bordes y curvas perfectas
     out_w = target_w
@@ -697,6 +913,12 @@ def generate_qr_svg(
     font_family: str = "Sans-Serif",
     canvas_padding_px: int = 40,
     border: int = 4,
+    gradient_type: str = "none",
+    module_color_end=None,
+    logo_pad_shape: str = "rounded",
+    frame_style: str = "none",
+    frame_color=None,
+    frame_text: str = "ESCANEA AQUÍ",
 ) -> str:
     """Genera un documento SVG vectorial fiel al 100% al diseño de makeQRDinamico."""
     if not data or not str(data).strip():
@@ -705,11 +927,19 @@ def generate_qr_svg(
     back_hex = rgb_to_hex(back_color)
     mod_hex = rgb_to_hex(module_color)
     ff_hex = rgb_to_hex(finder_frame_color) if finder_frame_color else mod_hex
-    fc_hex = rgb_to_rgb_hex = rgb_to_hex(finder_center_color) if finder_center_color else ff_hex
-    del rgb_to_rgb_hex
+    fc_hex = rgb_to_hex(finder_center_color) if finder_center_color else ff_hex
     logo_bg_hex = rgb_to_hex(logo_background_color) if logo_background_color else back_hex
     head_hex = rgb_to_hex(top_heading_color) if top_heading_color else mod_hex
     cap_hex = rgb_to_hex(bottom_caption_color) if bottom_caption_color else mod_hex
+
+    grad_type = gradient_type if gradient_type in ("linear_h", "linear_v", "linear_diag", "radial") else "none"
+    use_gradient = grad_type != "none" and module_color_end is not None
+    mod_end_hex = rgb_to_hex(module_color_end) if use_gradient else mod_hex
+
+    f_style = frame_style if frame_style in ("none", "minimal_card", "banner_bottom", "banner_top") else "none"
+    f_rgb = hex_to_rgb(frame_color) if frame_color else hex_to_rgb(mod_hex)
+    f_hex = rgb_to_hex(f_rgb)
+    f_text = (frame_text or "").strip() if f_style != "none" else ""
 
     matrix = _build_qr_matrix(data, error_correction)
     matrix_size = len(matrix)
@@ -721,7 +951,14 @@ def generate_qr_svg(
     pad_u = max(0, round(canvas_padding_px * scale_factor))
 
     logo_info, knockout_cells, bg_box = _compute_logo_layout(
-        logo_path, qr_draw_size, box_u, border, matrix_size, logo_ratio, logo_background_pad
+        logo_path,
+        qr_draw_size,
+        box_u,
+        border,
+        matrix_size,
+        logo_ratio,
+        logo_background_pad,
+        logo_pad_shape=logo_pad_shape,
     )
 
     top_text = top_heading.strip() if top_heading else ""
@@ -729,6 +966,7 @@ def generate_qr_svg(
 
     req_head_sz = max(12, round(top_heading_size * scale_factor))
     req_cap_sz = max(12, round(bottom_caption_size * scale_factor))
+    req_frame_sz = max(12, round(20 * scale_factor))
     max_text_w = max(120, qr_draw_size - (box_u * 2))
 
     _, tb_h, fit_head_sz = (
@@ -741,34 +979,115 @@ def generate_qr_svg(
         if bot_text
         else (None, (0, 0, 0, 0), 0)
     )
+    _, tb_f, fit_frame_sz = (
+        _fit_text_font(f_text, req_frame_sz, font_family, max_text_w)
+        if f_text
+        else (None, (0, 0, 0, 0), 0)
+    )
 
     head_h = tb_h[3] - tb_h[1]
     cap_h = tb_c[3] - tb_c[1]
+    f_txt_h = tb_f[3] - tb_f[1]
     text_gap = max(12, round(box_u * 0.7))
     header_space = (head_h + text_gap) if top_text else 0
     caption_space = (cap_h + text_gap) if bot_text else 0
 
-    total_w = qr_draw_size + (pad_u * 2)
-    total_h = qr_draw_size + (pad_u * 2) + header_space + caption_space
+    stroke_w = 0
+    banner_h = 0
+    extra_side = 0
+    extra_top = 0
+    extra_bot = 0
 
-    qr_x = pad_u
-    qr_y = pad_u + header_space
+    if f_style == "minimal_card":
+        stroke_w = max(4, round(box_u * 0.28))
+        frame_inset = stroke_w * 2
+        extra_side = frame_inset
+        extra_top = frame_inset
+        extra_bot = frame_inset + ((f_txt_h + text_gap) if f_text else 0)
+    elif f_style in ("banner_bottom", "banner_top"):
+        stroke_w = max(4, round(box_u * 0.24))
+        frame_inset = stroke_w * 2
+        extra_side = frame_inset
+        banner_h = max(round(box_u * 3.0), (f_txt_h if f_text else 0) + round(box_u * 1.4))
+        if f_style == "banner_bottom":
+            extra_top = frame_inset
+            extra_bot = banner_h
+        else:
+            extra_top = banner_h
+            extra_bot = frame_inset
+
+    total_w = qr_draw_size + ((pad_u + extra_side) * 2)
+    total_h = qr_draw_size + (pad_u * 2) + header_space + caption_space + extra_top + extra_bot
+
+    qr_x = pad_u + extra_side
+    qr_y = extra_top + pad_u + header_space
 
     lines = [
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {total_w} {total_h}" role="img" aria-label="Código QR">',
     ]
 
-    bg_rx = round(min(total_w, total_h) * (card_corner_radius / 100.0), 2) if card_corner_radius > 0 else 0
-    if bg_rx > 0:
-        lines.append(
-            f'<defs><clipPath id="qr-card-clip">'
-            f'<rect x="0" y="0" width="{total_w}" height="{total_h}" rx="{bg_rx}" ry="{bg_rx}"/>'
-            f"</clipPath></defs>"
-        )
-        lines.append('<g clip-path="url(#qr-card-clip)">')
-        lines.append(f'<rect x="0" y="0" width="{total_w}" height="{total_h}" fill="{back_hex}"/>')
+    base_rx = round(min(total_w, total_h) * (card_corner_radius / 100.0), 2) if card_corner_radius > 0 else 0.0
+    if f_style == "minimal_card":
+        eff_rx = max(base_rx, round(min(total_w, total_h) * 0.04, 2))
+    elif f_style in ("banner_bottom", "banner_top"):
+        eff_rx = max(base_rx, round(min(total_w, total_h) * 0.045, 2))
     else:
-        lines.append(f'<rect x="0" y="0" width="{total_w}" height="{total_h}" fill="{back_hex}"/>')
+        eff_rx = base_rx
+
+    defs_parts = []
+    if eff_rx > 0:
+        defs_parts.append(
+            f'<clipPath id="qr-card-clip">'
+            f'<rect x="0" y="0" width="{total_w}" height="{total_h}" rx="{eff_rx}" ry="{eff_rx}"/>'
+            f"</clipPath>"
+        )
+    if use_gradient:
+        data_x0 = qr_x + border * box_u
+        data_y0 = qr_y + border * box_u
+        data_size = matrix_size * box_u
+        data_x1 = data_x0 + data_size
+        data_y1 = data_y0 + data_size
+        if grad_type == "linear_h":
+            defs_parts.append(
+                f'<linearGradient id="qr-mod-grad" gradientUnits="userSpaceOnUse" '
+                f'x1="{data_x0}" y1="{data_y0}" x2="{data_x1}" y2="{data_y0}">'
+                f'<stop offset="0%" stop-color="{mod_hex}"/>'
+                f'<stop offset="100%" stop-color="{mod_end_hex}"/>'
+                f"</linearGradient>"
+            )
+        elif grad_type == "linear_v":
+            defs_parts.append(
+                f'<linearGradient id="qr-mod-grad" gradientUnits="userSpaceOnUse" '
+                f'x1="{data_x0}" y1="{data_y0}" x2="{data_x0}" y2="{data_y1}">'
+                f'<stop offset="0%" stop-color="{mod_hex}"/>'
+                f'<stop offset="100%" stop-color="{mod_end_hex}"/>'
+                f"</linearGradient>"
+            )
+        elif grad_type == "radial":
+            dcx = data_x0 + data_size / 2.0
+            dcy = data_y0 + data_size / 2.0
+            drad = data_size * 0.70
+            defs_parts.append(
+                f'<radialGradient id="qr-mod-grad" gradientUnits="userSpaceOnUse" '
+                f'cx="{dcx:.2f}" cy="{dcy:.2f}" r="{drad:.2f}">'
+                f'<stop offset="0%" stop-color="{mod_hex}"/>'
+                f'<stop offset="100%" stop-color="{mod_end_hex}"/>'
+                f"</radialGradient>"
+            )
+        else:  # linear_diag
+            defs_parts.append(
+                f'<linearGradient id="qr-mod-grad" gradientUnits="userSpaceOnUse" '
+                f'x1="{data_x0}" y1="{data_y0}" x2="{data_x1}" y2="{data_y1}">'
+                f'<stop offset="0%" stop-color="{mod_hex}"/>'
+                f'<stop offset="100%" stop-color="{mod_end_hex}"/>'
+                f"</linearGradient>"
+            )
+
+    if defs_parts:
+        lines.append(f'<defs>{"".join(defs_parts)}</defs>')
+    if eff_rx > 0:
+        lines.append('<g clip-path="url(#qr-card-clip)">')
+    lines.append(f'<rect x="0" y="0" width="{total_w}" height="{total_h}" fill="{back_hex}"/>')
 
     def has_body_cell(rr: int, cc: int) -> bool:
         return (
@@ -865,7 +1184,8 @@ def generate_qr_svg(
                 mod_paths.append(f"M{mx0:.2f},{my0:.2f}h{mw:.2f}v{mw:.2f}h-{mw:.2f}Z")
 
     if mod_paths or mod_elems:
-        lines.append(f'<g fill="{mod_hex}">')
+        mod_fill = "url(#qr-mod-grad)" if use_gradient else mod_hex
+        lines.append(f'<g fill="{mod_fill}">')
         if mod_paths:
             lines.append(f'<path d="{"".join(mod_paths)}"/>')
         lines.extend(mod_elems)
@@ -967,10 +1287,16 @@ def generate_qr_svg(
         logo, pos_x, pos_y = logo_info
         if logo_background_pad and bg_box is not None:
             bx0, by0, bw, bh = bg_box
-            bg_r = round(min(bw, bh) * 0.22, 2)
-            lines.append(
-                f'<rect x="{qr_x + bx0}" y="{qr_y + by0}" width="{bw}" height="{bh}" rx="{bg_r}" fill="{logo_bg_hex}"/>'
-            )
+            if logo_pad_shape == "circle":
+                cx_pad = qr_x + bx0 + bw / 2.0
+                cy_pad = qr_y + by0 + bh / 2.0
+                r_pad = min(bw, bh) / 2.0
+                lines.append(f'<circle cx="{cx_pad:.2f}" cy="{cy_pad:.2f}" r="{r_pad:.2f}" fill="{logo_bg_hex}"/>')
+            else:
+                bg_r = round(min(bw, bh) * 0.22, 2)
+                lines.append(
+                    f'<rect x="{qr_x + bx0}" y="{qr_y + by0}" width="{bw}" height="{bh}" rx="{bg_r}" fill="{logo_bg_hex}"/>'
+                )
         buf = BytesIO()
         logo.save(buf, format="PNG")
         b64 = base64.b64encode(buf.getvalue()).decode("ascii")
@@ -980,10 +1306,10 @@ def generate_qr_svg(
             f'href="data:image/png;base64,{b64}" preserveAspectRatio="xMidYMid meet"/>'
         )
 
-    # 4. Textos superior e inferior
+    # 4. Textos superior e inferior y marco decorativo
     svg_font = html.escape(SVG_FONT_STACK_MAP.get(font_family, SVG_FONT_STACK_MAP["Sans-Serif"]))
     if top_text:
-        ty = pad_u + (head_h / 2.0)
+        ty = extra_top + pad_u + (head_h / 2.0)
         lines.append(
             f'<text x="{total_w / 2.0:.2f}" y="{ty:.2f}" text-anchor="middle" dominant-baseline="central" '
             f'font-family="{svg_font}" font-size="{fit_head_sz}" font-weight="700" fill="{head_hex}">'
@@ -997,7 +1323,44 @@ def generate_qr_svg(
             f"{html.escape(bot_text)}</text>"
         )
 
-    if bg_rx > 0:
+    if f_style == "minimal_card" and f_text:
+        ty = qr_y + qr_draw_size + caption_space + (text_gap / 2.0) + (f_txt_h / 2.0)
+        lines.append(
+            f'<text x="{total_w / 2.0:.2f}" y="{ty:.2f}" text-anchor="middle" dominant-baseline="central" '
+            f'font-family="{svg_font}" font-size="{fit_frame_sz}" font-weight="700" fill="{f_hex}">'
+            f"{html.escape(f_text)}</text>"
+        )
+    elif f_style == "banner_bottom":
+        by0 = total_h - banner_h
+        lines.append(f'<rect x="0" y="{by0}" width="{total_w}" height="{banner_h}" fill="{f_hex}"/>')
+        if f_text:
+            text_hex = rgb_to_hex(_readable_rgb_on(f_rgb))
+            ty = by0 + (banner_h / 2.0)
+            lines.append(
+                f'<text x="{total_w / 2.0:.2f}" y="{ty:.2f}" text-anchor="middle" dominant-baseline="central" '
+                f'font-family="{svg_font}" font-size="{fit_frame_sz}" font-weight="700" fill="{text_hex}">'
+                f"{html.escape(f_text)}</text>"
+            )
+    elif f_style == "banner_top":
+        lines.append(f'<rect x="0" y="0" width="{total_w}" height="{banner_h}" fill="{f_hex}"/>')
+        if f_text:
+            text_hex = rgb_to_hex(_readable_rgb_on(f_rgb))
+            ty = banner_h / 2.0
+            lines.append(
+                f'<text x="{total_w / 2.0:.2f}" y="{ty:.2f}" text-anchor="middle" dominant-baseline="central" '
+                f'font-family="{svg_font}" font-size="{fit_frame_sz}" font-weight="700" fill="{text_hex}">'
+                f"{html.escape(f_text)}</text>"
+            )
+
+    if f_style != "none" and stroke_w > 0:
+        inner_rx = max(0.0, eff_rx - (stroke_w / 2.0))
+        lines.append(
+            f'<rect x="{stroke_w / 2.0:.2f}" y="{stroke_w / 2.0:.2f}" '
+            f'width="{total_w - stroke_w:.2f}" height="{total_h - stroke_w:.2f}" '
+            f'rx="{inner_rx:.2f}" ry="{inner_rx:.2f}" fill="none" stroke="{f_hex}" stroke-width="{stroke_w}"/>'
+        )
+
+    if eff_rx > 0:
         lines.append("</g>")
     lines.append("</svg>")
     return "\n".join(lines)

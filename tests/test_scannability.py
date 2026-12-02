@@ -94,6 +94,61 @@ class TestScannability(unittest.TestCase):
                 self.assertEqual(im.mode, "RGBA")
                 self.assertEqual(im.getpixel((0, 0))[3], 0, f"{name}.png sin esquina transparente")
 
+    def test_gradients_circular_pad_and_frames_are_scannable(self):
+        sample = "https://nightraven.studio/phase3-scan"
+        logo_path = os.path.join(ROOT_DIR, "media/brand/renders/nightraven-mark-light.png")
+
+        cases = [
+            {
+                "name": "gradient_diag",
+                "kwargs": {
+                    "module_color": "#111827",
+                    "module_color_end": "#2563EB",
+                    "gradient_type": "linear_diag",
+                    "module_shape": "rounded",
+                    "target_resolution": 720,
+                },
+            },
+            {
+                "name": "gradient_radial_circle_pad",
+                "kwargs": {
+                    "module_color": "#111827",
+                    "module_color_end": "#1D4ED8",
+                    "gradient_type": "radial",
+                    "logo_path": logo_path,
+                    "logo_pad_shape": "circle",
+                    "logo_background_pad": True,
+                    "logo_ratio": 0.22,
+                    "error_correction": "H",
+                    "target_resolution": 720,
+                },
+            },
+            {
+                "name": "banner_bottom_frame",
+                "kwargs": {
+                    "module_color": "#111827",
+                    "frame_style": "banner_bottom",
+                    "frame_color": "#2563EB",
+                    "frame_text": "ESCANEA AQUÍ",
+                    "target_resolution": 720,
+                },
+            },
+            {
+                "name": "minimal_card_frame",
+                "kwargs": {
+                    "module_color": "#111827",
+                    "frame_style": "minimal_card",
+                    "frame_color": "#2563EB",
+                    "frame_text": "ESCANEAME",
+                    "target_resolution": 720,
+                },
+            },
+        ]
+        for case in cases:
+            img = qrDinamico.makeQRDinamico(data=sample, **case["kwargs"])
+            res = verifier.verify_qr_image(img, expected_data=sample)
+            self.assertTrue(res["matches"], f"Caso '{case['name']}' falló lectura real: {res}")
+
 
 if __name__ == "__main__":
     unittest.main()
